@@ -7,7 +7,7 @@ const WARM = ['信頼', '絆'];
 const COLD = ['冷淡', '反目', '破綻'];
 
 export const WISH_TEXT = {
-  // ---- 陣営タブ ----
+  // ---- 情報タブの「陣営」 ----
   boundNote: { seals: '令呪がある限り、英霊は離れない（ただし命令に背きやすい）', none: '令呪が尽きた。英霊がいつ去ってもおかしくない' },
   state: { unknown: 'まだ分からない（英霊が願いを語っていない）', none: '英霊は聖杯に願いを持たない', close: '重なっている', drift: 'すれ違っている', clash: 'ぶつかっている', broken: '決裂した' },
   promise: {

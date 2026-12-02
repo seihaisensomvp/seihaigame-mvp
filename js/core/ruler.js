@@ -206,7 +206,7 @@ export function rulerPhase(state, api) {
   }
   if (authLevel(state) === 'low') for (const x of state.factions) if (x.alive && x !== R) frelAdd(state, x, R, RULER.lowFrel);
 }
-/** 陣営タブの表示（主人公がルーラーの時） */
+/** 情報タブの「陣営」の表示（主人公がルーラーの時） */
 export function rulerLabel(state, f) {
   if (!state.ruler || state.ruler.fid !== f.id) return null;
   const a = state.ruler.authority; const lv = authLevel(state);

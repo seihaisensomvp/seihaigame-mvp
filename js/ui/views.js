@@ -439,7 +439,7 @@ export function mapSvg(state, opt) {
   }
   return `<svg viewBox="0 0 ${W} ${H + 30}" role="img" aria-label="戦域図">${terrain}${edges.join('')}${nodes.join('')}${markers.join('')}${own.join('')}</svg>`;
 }
-/** 地図タブ：エリアの説明 */
+/** 情報タブの「地図」：エリアの説明 */
 export function areaInfoHtml(state, areaId, opt) {
   const a = state.map.byId[areaId]; if (!a) return '';
   const me = state.factions.find((f) => f.id === state.playerId);

@@ -101,7 +101,7 @@ export function initGear(state, api) {
   const me = playerOf(state);
   state._api = api;
   if (me?.masterAlive) for (const u of [...equippedIds(me), ...me.gear.bag]) GUIDE.itemHint(state, me, me.items[u].id, api);
-  if (me?.masterAlive) api.log(state, 'status', `【持ち物】${me.master.name}：${[...equippedIds(me), ...me.gear.bag].map((u) => itemLabel(me.items[u].id)).join('、') || 'なし'}`, '装備は陣営タブで確認できる。決断「装備を整える」「道具を使う」で入れ替え・使用', { factions: [me.id] });
+  if (me?.masterAlive) api.log(state, 'status', `【持ち物】${me.master.name}：${[...equippedIds(me), ...me.gear.bag].map((u) => itemLabel(me.items[u].id)).join('、') || 'なし'}`, '装備は情報タブの「陣営」で確認できる。決断「装備を整える」「道具を使う」で入れ替え・使用', { factions: [me.id] });
 }
 
 // ---------- 作り手の判定 ----------

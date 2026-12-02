@@ -458,6 +458,6 @@ export function outing(s, f, key, api) {
 // =============================================================
 // 表示用
 // =============================================================
-/** 主人公の縁者（陣営タブなどに出す） */
+/** 主人公の縁者（情報タブの「陣営」などに出す） */
 export function kinOf(state, fid) { return (state.kin || []).filter((k) => k.fid === fid); }
 export const yenText = yen;

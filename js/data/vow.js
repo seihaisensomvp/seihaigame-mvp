@@ -15,7 +15,7 @@ export const VOW_TYPES = {
   truth: { name: '真実', short: '聖杯と、この儀式の正体を見届ける' },
   pride: { name: '誇り', short: '卑怯な手を使わずに、戦い抜く' },
 };
-/** 段階の名前（陣営タブ・手帳に出す言葉） */
+/** 段階の名前（情報タブの「陣営」・手帳に出す言葉） */
 export const VOW_STAGES = ['', '誓いを立てた', '試練を越えた', '岐路を越えた', '果たされた'];
 
 export const VOW_TEXT = {

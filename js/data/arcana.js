@@ -22,7 +22,7 @@ export const ARCANA_RULES = {
   wheelExtra: 2,      // 10 運命の輪が出た時に足す枚数（運命の輪は連鎖しない）
   addFactionMax: 1,   // 陣営を足すカードの上限
   distinctTargets: ['star', 'moon', 'sun'], // この3枚は、同じ陣営を対象にしない（18 月と19 太陽は必ず別）
-  forceSlots: 3,      // 検証タブで強制指定できる枚数
+  forceSlots: 3,      // ≡ メニューの「検証」で強制指定できる枚数
 };
 
 export const ARCANA = [

@@ -1,5 +1,5 @@
 // =============================================================
-// arcanaUi.js（画面）— 検証タブの「大アルカナ」：強制指定と、選ばれたカードのデバッグ表示（実装計画 P3-1）
+// arcanaUi.js（画面）— ≡ メニューの「検証」の「大アルカナ」：強制指定と、選ばれたカードのデバッグ表示（実装計画 P3-1）
 //   選ばれたカードはネタバレなので、「内部数値」がONで、さらに「他陣営も表示」か「ネタバレを表示」の時だけ見せる。
 // =============================================================
 import { ARCANA, ARCANA_BY_ID, ARCANA_RULES, ROMAN } from '../data/arcana.js';
@@ -29,7 +29,7 @@ export function arcanaDebugHtml(state, opt, reveal) {
   return `<h3>今回のカード${A.wheel ? '（運命の輪で2枚増えた）' : ''}</h3>${rows}${notes}${btn}`;
 }
 
-/** 検証タブの欄をつなぐ。getForce/setForce で指定を読み書きし、restart で作り直す */
+/** ≡ メニューの「検証」の欄をつなぐ。getForce/setForce で指定を読み書きし、restart で作り直す */
 export function bindArcana({ $, getForce, setForce, restart, rerender, toggleReveal }) {
   $('arcanaForce').innerHTML = arcanaForceHtml(getForce());
   const read = () => [...$('arcanaForce').querySelectorAll('select[data-arcana-slot]')].map((x) => x.value).filter(Boolean);

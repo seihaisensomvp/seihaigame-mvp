@@ -320,7 +320,7 @@ export function vowEnding(state, me, api) {
 }
 
 // ---------- 表示 ----------
-/** 陣営タブ・手帳の言葉（誓いが無ければ null） */
+/** 情報タブの「陣営」・手帳の言葉（誓いが無ければ null） */
 export function vowLabel(state, me) {
   const v = me?.vow; if (!v) return null;
   if (v.type === 'none') return { head: '誓いは立てていない', sub: '' };

@@ -22,6 +22,8 @@ import { bindFeedback } from './feedback.js';
 import { showSynopsis, showEndRecap, bindRecap } from './recap.js';
 import { recommendDecisions } from '../core/guide.js';
 import { randomSeedString, RNG } from '../core/rng.js';
+import { openTutorial } from './tutorial.js';
+import { TITLE_CHARMAKE_VOICE } from '../data/tutorial.js';
 import { loadVets, vetText, recordWar, removeVet, vetListHtml } from './veterans.js';
 import { POLICIES, PLAYBACK_SPEEDS, PHASE } from '../data/rules.js';
 import { strategyLabel, fitsStrategy } from '../core/strategy.js';
@@ -57,10 +59,12 @@ const app = {
   difficulty: '普通',
   seenSig: {},       // タブごとに「最後に見た時の情報」（変わったらタブを光らせる）
   pairing: null,     // 検証用：マスターID → サーヴァントID（null なら初期値）
+  starter: null,     // 「タップするとスタート」の英霊：{ servantId, exclude }（初回はチュートリアルで選ぶ・2回目からはランダム。docs/TUTORIAL_PLAN.md）
+  starterPm: null,   // その英霊と組む主人公のマスターID
   npcMode: 'ランダム', // NPCのマスター：ランダム（毎回ちがう人物）／開発版（固定の見本のマスター）
   warSize: '7',      // 1回の聖杯戦争に出る英霊の数（主人公を含む）。'すべて' なら全員
   arcanaForce: [],   // 検証用：強制指定する大アルカナのID
-  arcanaReveal: false, // 検証タブで、今回のカードを見せる
+  arcanaReveal: false, // ≡ メニューの「検証」で、今回のカードを見せる
   pairShuffle: 0,    // シャッフルした回数（同じシードでも、回数ごとに違う組み合わせ）
   encMode: '都度選ぶ', // 遭遇時：都度選ぶ／自動
   playerFactionId: null,
@@ -103,13 +107,14 @@ function buildData(seed = app.state?.seed || 'default') {
   if (app.npcMode !== '開発版') {
     const pm = app.customMasterId || data.masters.find((m) => m.servantId && !/^(なし|無し|none|-)$/i.test(m.servantId))?.id;
     const empress = drawArcana(seed, app.arcanaForce).ids.includes('empress'); // 大アルカナ「3 女帝」（シードだけで決まるので、ここで先に引く）
-    randomizeNpcMasters(data, seed, pm, app.keepServants || [], [app.pairing?.[pm], app.reunionId].filter(Boolean), empress ? { femaleChance: ARCANA_FX.empress.femaleChance } : {});
+    app.starterPm = pm;
+    randomizeNpcMasters(data, seed, pm, app.keepServants || [], [app.starter?.servantId || app.pairing?.[pm], app.reunionId, ...(app.starter?.exclude || [])].filter(Boolean), empress ? { femaleChance: ARCANA_FX.empress.femaleChance } : {});
     // 監督役もシードから作る（設定テキストで自分の監督役を書いた時は、それを使う）
     if (!data.overseers?.length || data.overseers[0].id === 'mido') data.overseers = [randomOverseer(seed)];
   }
   // 参加する英霊の数（既定は7騎）
   const pmw = app.customMasterId || data.masters.find((m) => m.servantId && !/^(なし|無し|none|-)$/i.test(m.servantId))?.id;
-  limitWarSize(data, seed, app.warSize, pmw, app.keepServants || [], app.pairing?.[pmw] || app.reunionId || null);
+  limitWarSize(data, seed, app.warSize, pmw, app.keepServants || [], app.starter?.servantId || app.pairing?.[pmw] || app.reunionId || null);
   if (data.masters.length < 2) data.errors.push('マスターが2人未満です（聖杯戦争になりません）');
   return data;
 }
@@ -118,6 +123,7 @@ function buildData(seed = app.state?.seed || 'default') {
 function maybeEndRecap() {
   const s = app.state; if (!s?.over || queueLen() > 0 || s.pendingDecision) return;
   const key = `${s.seed}:${s.log.length}`; if (app.recapShown === key) return;
+  if (!loadStore().cleared) saveStore({ cleared: true }); // 1周目が終わった（次にタイトルを開くと、キャラメイクを勧める）
   app.recapShown = key; showEndRecap(s); renderRecapVet(s);
 }
 
@@ -152,7 +158,7 @@ function startVeteran(id) {
   const rec = loadVets().find((r) => r.id === id); if (!rec || rec.status === 'lost') return;
   const seed = randomSeedString(); const rng = new RNG(`reunion::${seed}`);
   app.custom = { on: true, text: vetText(rec) }; saveStore({ custom: app.custom });
-  app.reunionId = null; app.keepServants = [];
+  app.reunionId = null; app.keepServants = []; app.starter = null;
   const P = rec.prev;
   const exists = P?.id && buildData(seed).servants.some((x) => x.id === P.id);
   if (exists) {
@@ -163,6 +169,40 @@ function startVeteran(id) {
   app.playerFactionId = null; newGame(seed);
   if (!loadStore().difficulty) $('diffModal').hidden = false;
   showTab('battle'); renderCustomInfo();
+}
+// ---------- 「タップするとスタート」の英霊（docs/TUTORIAL_PLAN.md） ----------
+/** 初めて：天の声のチュートリアル（3騎から1騎を選ぶ。選ばれなかった2騎は、その回に出ない） */
+function startTutorial() {
+  const d = app.data || buildData();
+  openTutorial({
+    servants: d.servants,
+    masterName: d.masters.find((m) => m.id === app.starterPm)?.name || d.masters[0]?.name,
+    diffHtml: document.querySelector('#diffModal .dec-options')?.innerHTML || '',
+    onFinish: ({ servantId, exclude, difficulty }) => {
+      if (difficulty) { app.difficulty = difficulty; $('difficultySelect').value = difficulty; saveStore({ difficulty }); }
+      saveStore({ tutorialDone: true });
+      $('titleScreen').hidden = true; $('diffModal').hidden = true;
+      app.starter = servantId ? { servantId, exclude } : null;
+      app.playerFactionId = null; newGame(randomSeedString());
+      showTab('battle');
+    },
+  });
+}
+/** 2回目から：英霊は毎回ランダム（ルーラーは選ばない。キャラメイクの「縁に任せる」と同じ） */
+function quickStart() {
+  const seed = randomSeedString();
+  const pool = (app.data?.servants || []).filter((x) => x.status !== 'はぐれ' && x.class !== 'ルーラー');
+  app.starter = pool.length ? { servantId: new RNG(`starter::${seed}`).pick(pool).id, exclude: [] } : null;
+  app.playerFactionId = null; newGame(seed);
+  if (!loadStore().difficulty) $('diffModal').hidden = false; else startPlay();
+  showTab('battle');
+}
+/** 1周目の後、タイトル画面でキャラメイクを勧める（キャラメイクで一度始めるまで） */
+function showTitleVoice() {
+  const s = loadStore(); const v = $('titleVoice'); if (!v) return;
+  const on = !!(s.cleared && !s.charmakeDone);
+  v.hidden = !on; if (on) v.querySelector('p').textContent = TITLE_CHARMAKE_VOICE;
+  $('btnTitleCharmake').classList.toggle('recommend', on);
 }
 /** もう戦いに加われない時：結末まで一気に進める */
 function fastToEnd() {
@@ -212,7 +252,8 @@ function newGame(seed) {
     areaCount: $('areaCountSelect').value ? Number($('areaCountSelect').value) : undefined,
     mapMode: $('mapModeSelect').value,
     difficulty: app.difficulty,
-    pairing: app.reunionId && app.customMasterId ? { ...(app.pairing || {}), [app.customMasterId]: app.reunionId } : app.pairing, // 前の英霊との再会
+    pairing: app.starter?.servantId && app.starterPm ? { ...(app.pairing || {}), [app.starterPm]: app.starter.servantId } // 「タップするとスタート」の英霊
+      : app.reunionId && app.customMasterId ? { ...(app.pairing || {}), [app.customMasterId]: app.reunionId } : app.pairing, // 前の英霊との再会
     playerFactionId: app.playerFactionId,
     playerMasterId: app.customMasterId,
     arcanaForce: app.arcanaForce?.length ? app.arcanaForce : undefined, // 大アルカナの強制指定（検証用）
@@ -272,11 +313,30 @@ function tabSigs(s) {
 }
 function updateGlow(view) {
   const sig = tabSigs(view); sig.factions = `${sig.factions}#${sig._intel}`; delete sig._intel;
+  app.glow ||= {};
   for (const [tab, v] of Object.entries(sig)) {
-    const el = document.querySelector(`.tab[data-tab="${tab}"]`); if (!el) continue;
-    if (app.tab === tab || app.seenSig[tab] === undefined) { app.seenSig[tab] = v; el.classList.remove('glow'); continue; }
-    el.classList.toggle('glow', app.seenSig[tab] !== v);
+    if (app.tab === tab || app.seenSig[tab] === undefined) { app.seenSig[tab] = v; app.glow[tab] = false; continue; }
+    app.glow[tab] = app.seenSig[tab] !== v;
   }
+  applyGlow();
+}
+/** 新しい情報のあるタブを光らせる（陣営・地図は「情報」タブの中なので、どちらかが光れば「情報」も光る） */
+function applyGlow() {
+  const g = app.glow || {};
+  document.querySelector('.tab[data-tab="decisions"]')?.classList.toggle('glow', !!g.decisions);
+  document.querySelector('.tab[data-tab="info"]')?.classList.toggle('glow', !!(g.factions || g.map));
+  document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('glow', !!g[x.dataset.sub]));
+}
+// 「≡ メニュー」にしまった画面（遊ぶのには使わない）
+const MENU_TABS = ['help', 'about', 'verify', 'settings'];
+const TAB_LABEL = { battle: '戦況', decisions: '決断', factions: '情報（陣営）', map: '情報（地図・監督役）', records: '記録', help: '使い方', about: 'このゲームについて', verify: '検証', settings: '設定テキスト', guide: '指南' };
+/** 初めての1日目だけ：「戦況」と「決断」だけで進められる、という天の声の案内 */
+function renderTabCoach() {
+  const st = loadStore(); const el = $('tabCoach'); if (!el) return;
+  const on = !st.tabCoachDone && !!app.state && app.state.turn <= 1 && $('titleScreen').hidden && $('tutorial').hidden;
+  if (!on && app.state?.turn > 1 && !st.tabCoachDone) saveStore({ tabCoachDone: true }); // 2日目になったら、もう出さない
+  el.hidden = !on;
+  document.querySelector('.tg-play')?.classList.toggle('coach', on);
 }
 /** 決断タブ（最新の状態で判定する） */
 function renderDecisions() {
@@ -347,6 +407,7 @@ function renderLogFull(scrollToEnd = true) {
 
 function renderAll() {
   const s = app.state; if (!s) return;
+  renderTabCoach();
   $('seedCurrent').textContent = s.seed;
   renderPairing();
   $('playerSelect').innerHTML = s.factions.filter((f) => !f.hidden).map((f) => `<option value="${f.id}" ${f.id === s.playerId ? 'selected' : ''}>${V.esc(f.master.name)} × ${V.esc(f.servant.class)}</option>`).join('');
@@ -487,7 +548,7 @@ function pausePlay() { app.playing = false; if (app.timer) { clearTimeout(app.ti
 function stopPlay() { app.playing = false; if (app.timer) { clearTimeout(app.timer); app.timer = null; } }
 let resumeAfterDecision = false;
 
-/** 一括進行など（検証タブ）：前のログを全部出してから進める */
+/** 一括進行など（≡ メニューの「検証」）：前のログを全部出してから進める */
 function advance(fn, instant = false) {
   if (!app.state || app.state.over) return;
   stopPlay();
@@ -546,7 +607,8 @@ function renderPairing() {
   $('pairSeed').textContent = s.seed;
   $('pairState').textContent = app.pairing ? (app.pairShuffle ? `シャッフル ${app.pairShuffle}回目` : '手動で変更') : '初期値';
   const servants = d.servants.filter((x) => x.status !== 'はぐれ');
-  const cur = { ...defaultPairing(), ...(app.pairing || {}) };
+  const now = Object.fromEntries(s.factions.filter((f) => f.servant?.id && d.masters.some((m) => m.id === f.master.id)).map((f) => [f.master.id, f.servant.id])); // いまの聖杯戦争の実際の組み合わせ（「タップするとスタート」の英霊・審判のルーラーも）
+  const cur = { ...defaultPairing(), ...(app.pairing || {}), ...now };
   // 他陣営のサーヴァントはネタバレ：「他陣営も表示」がONか、「ネタバレを表示」を押した時だけ見せる
   const meMid = s.factions.find((x) => x.id === s.playerId)?.master.id;
   const hide = !app.opt.spoiler && !app.pairReveal;
@@ -641,13 +703,19 @@ function runConfirm() {
 
 // ---------- 引き出し（シート） ----------
 /** タブを切り替える（陣営・真名・地図・決断・監督役も、検証などと同じタブ） */
+function closeTabMenu() { const m = $('tabMenu'); if (m && !m.hidden) { m.hidden = true; $('btnTabMenu').setAttribute('aria-expanded', 'false'); } }
 function showTab(name) {
-  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('is-active', x.dataset.tab === name));
+  if (name === 'info') name = app.infoSub || 'factions'; // 「情報」タブ：前に見ていた方（陣営／地図・監督役）
+  if (name === 'factions' || name === 'map') app.infoSub = name;
+  const group = name === 'factions' || name === 'map' ? 'info' : MENU_TABS.includes(name) ? 'menu' : name;
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('is-active', x.dataset.tab === group || (group === 'menu' && x.id === 'btnTabMenu')));
+  document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('is-active', x.dataset.sub === name));
+  closeTabMenu();
   document.querySelectorAll('.panel-page').forEach((p) => p.classList.toggle('is-active', p.id === `page-${name}`));
   app.tab = name;
   if (name === 'records') $('recordsView').innerHTML = recordsHtml(app.data?.servants || []);
   if (name === 'decisions' && app.state) { app.decSeen ||= new Set(); for (const d of decisionStatus(app.state)) if (d.available) app.decSeen.add(d.key); renderDecisions(); } // 決断タブを見たら「NEW」は消える
-  if (app.state) { const sig = tabSigs(V.displayStateOf(app.state, app.shown).view); sig.factions = `${sig.factions}#${sig._intel}`; if (sig[name] !== undefined) app.seenSig[name] = sig[name]; document.querySelector(`.tab[data-tab="${name}"]`)?.classList.remove('glow'); }
+  if (app.state) { const sig = tabSigs(V.displayStateOf(app.state, app.shown).view); sig.factions = `${sig.factions}#${sig._intel}`; if (sig[name] !== undefined) app.seenSig[name] = sig[name]; (app.glow ||= {})[name] = false; applyGlow(); }
   if (name === 'battle') { const lv = $('logView'); lv.scrollTop = lv.scrollHeight; }
 }
 /** 地図のエリアをタップ：決断の対象選び中ならその対象を選ぶ。それ以外は移動先に指定（もう一度タップで解除） */
@@ -666,10 +734,21 @@ function onMapTap(areaId) {
 
 // ---------- イベント ----------
 function bind() {
-  document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+  document.querySelectorAll('.tab[data-tab]').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.tab)));
+  document.querySelectorAll('.subtab').forEach((t) => t.addEventListener('click', () => showTab(t.dataset.sub)));
+  // ≡ メニュー（使い方・このゲームについて・投稿・検証・設定テキスト）
+  $('btnTabMenu').addEventListener('click', (e) => { e.stopPropagation(); const open = $('tabMenu').hidden; $('tabMenu').hidden = !open; $('btnTabMenu').setAttribute('aria-expanded', String(open)); });
+  $('tabMenu').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-go]'); if (!b) return;
+    if (b.dataset.go === 'post') { showTab('verify'); document.querySelector('.sf-card')?.scrollIntoView({ block: 'start' }); return; } // サーヴァントを投稿＝データ作成の画面
+    showTab(b.dataset.go);
+  });
+  document.addEventListener('click', (e) => { if (!e.target.closest('.tab-menu-wrap')) closeTabMenu(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeTabMenu(); });
+  $('btnTabCoach').addEventListener('click', () => { saveStore({ tabCoachDone: true }); renderTabCoach(); });
   // 地図：エリアのタップ
   $('miniMap').addEventListener('click', (e) => { const g = e.target.closest('[data-area]'); if (g) onMapTap(g.dataset.area); });
-  // 地図タブ：タップで場所の説明。ボタンで移動先に
+  // 情報タブの「地図」：タップで場所の説明。ボタンで移動先に
   $('mapView').addEventListener('click', (e) => { const g = e.target.closest('[data-area]'); if (!g || !app.state) return; app.mapPick = g.dataset.area; $('areaInfo').innerHTML = V.areaInfoHtml(V.displayStateOf(app.state, app.shown).view, app.mapPick, app.opt); });
   $('areaInfo').addEventListener('click', (e) => { const b = e.target.closest('[data-area-dest]'); if (b) { onMapTap(b.dataset.areaDest); $('areaInfo').innerHTML = V.areaInfoHtml(V.displayStateOf(app.state, app.shown).view, b.dataset.areaDest, app.opt); } });
   $('btnMapToggle').addEventListener('click', () => {
@@ -772,7 +851,7 @@ function bind() {
     if (e.key === ' ' && e.target === document.body && document.querySelector('#page-battle.is-active')) { e.preventDefault(); $('btnPlay').click(); }
   });
 
-  // 検証タブ
+  // ≡ メニューの「検証」
   $('btnPhase').addEventListener('click', () => advance(stepPhase));
   $('btnTurn').addEventListener('click', () => advance(stepTurn));
   $('btnSkip').addEventListener('click', () => { revealAll(); maybeShowDecision(); });
@@ -823,7 +902,7 @@ function bind() {
     app.pairing = { ...(app.pairing || {}) };
     for (const [m, sv] of Object.entries(app.pairing)) if (sv === id) delete app.pairing[m];
     if (pm) app.pairing[pm] = id;
-    saveStore({ pairing: app.pairing, pairShuffle: 0 }); app.pairShuffle = 0;
+    saveStore({ pairing: app.pairing, pairShuffle: 0 }); app.pairShuffle = 0; app.starter = null;
     app.playerFactionId = null; $('titleScreen').hidden = true;
     newGame(randomSeedString());
     showTab('battle');
@@ -837,7 +916,7 @@ function bind() {
     onLoad: applyLoaded,
     isSampleData: () => app.npcMode === '開発版' && app.warSize === 'すべて' && !app.custom?.on && $('txtServants').value === SAMPLE_SERVANTS && $('txtMasters').value === SAMPLE_MASTERS && $('txtLocations').value === SAMPLE_LOCATIONS && $('txtJson').value === SAMPLE_JSON,
     plainLog: (n) => (app.state ? app.state.log.slice(Math.max(0, app.shown - n), app.shown).map((e) => `[${e.kind}] ${String(e.text || '').replace(/\{\{S:(F\d+)\}\}/g, (m, id) => app.state.factions.find((f) => f.id === id)?.servant?.class || m)}`) : []),
-    where: () => ({ tab: document.querySelector('.tab.is-active')?.textContent.replace(/\d+$/, '') || app.tab, policy: app.policy }),
+    where: () => ({ tab: TAB_LABEL[app.tab] || app.tab, policy: app.policy }),
   };
   bindSaveUi(saveHandlers);
   bindFeedback(saveHandlers); // 感想を送る（ベータ版）
@@ -860,7 +939,7 @@ function bind() {
     servants: (app.data?.servants || []).filter((x) => x.status !== 'はぐれ').map((x) => ({ id: x.id, name: x.name, class: x.class, alias: x.deduction?.alias || x.deduction?.epithet || '' })), // 選ぶ画面では真名を出さず、仮称で（2026-12-02 作者の要望）
     onCopy: (text) => { try { navigator.clipboard.writeText(text); } catch { /* 使えない環境 */ } showText('キャラシート（[マスター]）です。コピーして使ってください', text); },
     onStart: (text) => {
-      app.custom = { on: true, text }; saveStore({ custom: app.custom }); app.reunionId = null; app.keepServants = [];
+      app.custom = { on: true, text }; saveStore({ custom: app.custom, charmakeDone: true }); app.reunionId = null; app.keepServants = []; app.starter = null; // キャラメイクで一度始めたら、タイトルで勧めない
       app.playerFactionId = null; $('titleScreen').hidden = true;
       newGame(randomSeedString());
       if (!loadStore().difficulty) $('diffModal').hidden = false;
@@ -925,23 +1004,24 @@ function fillSamples() {
 
 const ARTS_TABLE = `<table class="arts-table"><thead><tr><th>流派</th><th>特徴</th><th>合う得物</th></tr></thead><tbody>${Object.entries(ARTS).map(([k, a]) => `<tr><td><b>${k}</b></td><td>${a.note}</td><td>${a.weapon.join('・')}</td></tr>`).join('')}</tbody></table>`;
 const HELP_HTML = `
+<p><button id="btnTutorialAgain">天の声の案内をもう一度見る</button>（3騎から英霊を選ぶところから。新しい聖杯戦争が始まります）</p>
 <h3>このゲームでできること</h3>
 <ul>
   <li><b>戦況タブ</b>：自陣営と行動方針を選び、「1フェイズ」「1ターン（昼＋夜）」「複数ターン一括」で聖杯戦争を進めます。他の陣営はAIが方針を選んで勝手に動きます（群像劇）。</li>
-  <li><b>設定テキストタブ</b>：サーヴァント・マスター・ロケーションをテキストで書き換えて「反映」すると、強さ重み・魔力消費重み・口調などを自動算出して、新しい戦争を始めます。</li>
+  <li><b>≡ メニューの「設定テキスト」</b>：サーヴァント・マスター・ロケーションをテキストで書き換えて「反映」すると、強さ重み・魔力消費重み・口調などを自動算出して、新しい戦争を始めます。</li>
   <li><b>上部の検証バー</b>：シード値の確認・入力・ランダム発行、内部数値／ログの計算根拠／マップ詳細の表示ON/OFF。</li>
 </ul>
 <h3>今回の追加（自動の決断・呼び名・データ作成）</h3>
 <ul>
   <li><b>方針「自動」なら決断も自動</b>：決断タブで「★おすすめ」になっている決断を、時間帯の始めに自動で使います（時間を使う決断は1つまで）。降りる・魂喰い・暗殺・裏切り・告白・決戦・真名の推測など、取り返しのつかないものは自動では使いません。自動で使った決断はログに「（方針：自動）」と出ます。</li>
   <li><b>呼び名</b>：正体がわかる前の英霊は「山伏のキャスター」のように呼び名つきで表示されます。まだ何も判明していない同じクラスは「キャスター（未判明・甲／乙）」で区別します。</li>
-  <li><b>ステータス画面</b>：記録タブの英霊図鑑で名前をタップすると、原作ゲーム風のステータス画面が開きます（◀▶で切り替え）。遭遇＝クラス・容姿、判明＝属性・パラメータ・クラススキル、看破＝真名・保有スキル・宝具・来歴まで見えます。検証タブの「他陣営も表示」がONなら全部見えます。看破した英霊には<b>図鑑タグ</b>（将軍・反英雄・日本出身など）が付き、図鑑の上のボタンで絞り込めます。</li>
-  <li><b>サーヴァントデータ作成</b>（検証タブの一番下）：鯖鱒wikiのテンプレートを貼り付けて「読み取る」→ 足りない項目を埋める → 「コピー」か「.txt で保存」。「ステータス画面で見る」で仕上がりを確かめられます。できたテキストを開発者に渡すと、ゲームに組み込めます。空いている項目はやさしく教えてくれます（空いたままでも書き出せます）。</li>
+  <li><b>ステータス画面</b>：記録タブの英霊図鑑で名前をタップすると、原作ゲーム風のステータス画面が開きます（◀▶で切り替え）。遭遇＝クラス・容姿、判明＝属性・パラメータ・クラススキル、看破＝真名・保有スキル・宝具・来歴まで見えます。≡ メニューの「検証」の「他陣営も表示」がONなら全部見えます。看破した英霊には<b>図鑑タグ</b>（将軍・反英雄・日本出身など）が付き、図鑑の上のボタンで絞り込めます。</li>
+  <li><b>サーヴァントデータ作成</b>（≡ メニューの「検証」の一番下）：鯖鱒wikiのテンプレートを貼り付けて「読み取る」→ 足りない項目を埋める → 「コピー」か「.txt で保存」。「ステータス画面で見る」で仕上がりを確かめられます。できたテキストを開発者に渡すと、ゲームに組み込めます。空いている項目はやさしく教えてくれます（空いたままでも書き出せます）。</li>
 </ul>
 <h3>1日＝1章（遊ぶ時間の目安：1回およそ1〜1.5時間）</h3>
 <ul>
   <li>毎朝「第N章」が始まり、夜の終わりに<b>今日のまとめ</b>と次の日への引きが出ます。ここで中断しても大丈夫です（オートセーブ）。続きから始めると<b>前回までのあらすじ</b>が流れます。</li>
-  <li>何も起きなかった時間帯は、細かいログを畳んで<b>1行の要約</b>にします（検証タブの「静かな時間帯も全文を表示」で全部見られます）。戦いや脱落があった時は、<b>余韻の一文</b>が強調して流れます。</li>
+  <li>何も起きなかった時間帯は、細かいログを畳んで<b>1行の要約</b>にします（≡ メニューの「検証」の「静かな時間帯も全文を表示」で全部見られます）。戦いや脱落があった時は、<b>余韻の一文</b>が強調して流れます。</li>
   <li>英霊は、数日前のあなたの決断を思い出して話すことがあります。</li>
   <li>英霊を失って戦いに加われなくなったら、「結末まで早送り」で一気に結末へ進めます。終わると<b>あなたの聖杯戦争</b>の振り返りが出ます。</li>
 </ul>
@@ -950,7 +1030,7 @@ const HELP_HTML = `
   <li>サーヴァントデータの「固有:」に書かれた英霊だけが使える仕組みです（例：カエサルの「英雄議事録」「カメオ物販」）。</li>
   <li><b>英雄議事録</b>：毎朝、朝刊が届き、昨日の出来事と2区画以内の陣営の居場所が分かります。決断「議事録を検閲・配布する」で、検閲（敵が手がかりを得にくくなる）・民衆に配る（友好度＋、ただし居場所が知れ渡る）・偽の記事を敵に送る（その陣営の追跡を断ち、推理を後退させる）ができます。</li>
   <li><b>カメオ物販</b>：決断「カメオを作らせる」で礼装のカメオ／インタリオ（低ランクの対魔力・幸運／策謀）を作り、「物販をする」で所持金を稼ぎます（敵にも売るので顔が知られることも）。</li>
-  <li><b>ライブ</b>（カエサル）：決断「ミニライブをする」（野外の演壇。開けた場所・市街地）と「劇場でライブを開く」（宝具の大展開。1日1回）。人が集まるほど観客から魔力が戻り、<b>話題度</b>（すぐ冷める）と<b>人気度</b>（たまる）が上がって、次はもっと人が集まります。近くの陣営には居場所が知られます。ライブの後の物販はよく売れ、お金か魔力を選べます。話題度・人気度は陣営タブに出ます。</li>
+  <li><b>ライブ</b>（カエサル）：決断「ミニライブをする」（野外の演壇。開けた場所・市街地）と「劇場でライブを開く」（宝具の大展開。1日1回）。人が集まるほど観客から魔力が戻り、<b>話題度</b>（すぐ冷める）と<b>人気度</b>（たまる）が上がって、次はもっと人が集まります。近くの陣営には居場所が知られます。ライブの後の物販はよく売れ、お金か魔力を選べます。話題度・人気度は情報タブの「陣営」に出ます。</li>
 </ul>
 <h3>絆の上下・お金持ちの英霊・場を作る宝具</h3>
 <ul>
@@ -970,7 +1050,7 @@ const HELP_HTML = `
   <li>聖杯戦争を生き延びると、終わりの振り返りで「このマスターを記録する」を選べます。成長・持ち物・記憶を持って、次の聖杯戦争に連れて行けます（お金は持ち越せません）。タイトル画面の「記録したマスターで始める」から選びます。</li>
   <li>前の英霊と、また巡り会えることがあります（絆が高いほど・恋人だと起きやすい）。巡り会えなくても、敵として参加していることも。</li>
   <li>引き継いだマスターが命を落とすと、記録は「戦没」になり、もう連れて行けません。記録はこのブラウザの中に保存されます。</li>
-  <li>NPCのマスターは、毎回ランダムに作られます（登録した自作の英霊も、敵として出てきます）。検証タブの「NPCのマスター」で、開発版の固定のマスターに戻せます。</li>
+  <li>NPCのマスターは、毎回ランダムに作られます（登録した自作の英霊も、敵として出てきます）。≡ メニューの「検証」の「NPCのマスター」で、開発版の固定のマスターに戻せます。</li>
 </ul>
 <h3>自作サーヴァントの登録</h3>
 <ul>
@@ -1097,7 +1177,7 @@ const HELP_HTML = `
   <li><b>戦闘術</b>：マスターの武術の流派と段位（初伝・中伝・奥伝・皆伝）。マスター戦で返し技・崩しが出て、英霊に狙われても生き延びやすくなります。持っている武器が流派に合うと、さらに強くなります。</li>
   <li><b>武術の素養</b>：キャラメイクで決まる隠れた才（なし・並・あり・天賦）。素養があれば、マスター戦・戦いへの介入・英霊との修行を重ねるうちに武術が<b>開花</b>し、段位も上がっていきます。素養が高いほど早く、上の段位まで伸びます。開花や上達が近いと、ログに一言出ます。</li>
   <li>素養が「なし」でも、武術を教えられる英霊（中国・日本の武人など）との修行で身につくことがあります。</li>
-  <li><b>敵のマスターの武術</b>：マスター戦で拳を交えた・戦いの中で技を見た・初めて話して身の上を知った時に分かり、陣営タブの関係の欄と、決断「決戦を申し込む」に出ます。</li>
+  <li><b>敵のマスターの武術</b>：マスター戦で拳を交えた・戦いの中で技を見た・初めて話して身の上を知った時に分かり、情報タブの「陣営」の関係の欄と、決断「決戦を申し込む」に出ます。</li>
   <li>戦いで身につけた武術は、記録したマスターに引き継がれます。</li>
 </ul>
 ${ARTS_TABLE}
@@ -1118,14 +1198,14 @@ ${ARTS_TABLE}
   <li>痕跡調査・気配探りの方針は<b>偵察</b>に統合されました。</li>
   <li>得意な<b>地形・天候</b>、押さえた霊地、自分の拠点で戦うと有利です（<b>地の利</b>）。</li>
   <li>観察・策謀が高いマスターや、土地の管理者・傭兵は<b>情報網</b>で敵の居場所をつかみやすく、好戦的・自信過剰な陣営は索敵にこだわります。</li>
-  <li>時間帯が終わるたびに再生が止まります（検証タブで切り替え可）。方針や決断を確認して「次へ」で進みます。</li>
+  <li>時間帯が終わるたびに再生が止まります（≡ メニューの「検証」で切り替え可）。方針や決断を確認して「次へ」で進みます。</li>
   <li>用語の横の<b>？</b>を押すと、ゲームの中での意味が表示されます。</li>
   <li><b>手帳の「指南」</b>（「メモ」ボタンから）：今の状況を数値で見られます（魔力があと何日持つか・眠気・撤退の成功率・敵ごとの「正面で勝つ見込み」「奇襲の成功」「判明度」）。おすすめの決断と、聖杯戦争の心得、前回のスコアの振り返りもあります。</li>
   <li><b>おすすめの決断</b>：決断タブの先頭に「★おすすめ」として、今の状況に合った決断が理由つきで並びます。時間帯の終わりには、英霊（情報のことは同行者）が成功しやすい行動を数値の見込みつきで教えてくれます。</li>
   <li><b>記録タブ</b>：英霊図鑑（No.1xxxセイバー〜No.8xxxエクストラ）・装備図鑑・エンディング・実績・スコア（このブラウザの上位10件）。遊ぶたびに引き継がれます。</li>
-  <li><b>装備</b>：マスターは武器・防具・礼装2つと道具袋を持ちます（陣営タブで確認）。レアリティは 並→良品→逸品→秘宝→伝説。決断の「装備を整える」「道具を使う」で入れ替え・使用、「礼装を作る」（魔術師・工作）、「英霊に道具を作らせる」（キャスター）、「武器を鍛えてもらう」（鍛冶の心得がある英霊）、「調達する」（財産・伝手）で増やせます。マスターの作成はマスターの手が、英霊の作成は英霊の手が塞がるので、別行動と組み合わせると効率的です。</li>
+  <li><b>装備</b>：マスターは武器・防具・礼装2つと道具袋を持ちます（情報タブの「陣営」で確認）。レアリティは 並→良品→逸品→秘宝→伝説。決断の「装備を整える」「道具を使う」で入れ替え・使用、「礼装を作る」（魔術師・工作）、「英霊に道具を作らせる」（キャスター）、「武器を鍛えてもらう」（鍛冶の心得がある英霊）、「調達する」（財産・伝手）で増やせます。マスターの作成はマスターの手が、英霊の作成は英霊の手が塞がるので、別行動と組み合わせると効率的です。</li>
   <li><b>クラスの得意</b>：英霊は一日目の夕方に、自分の得意を語ってくれます。アーチャーは近くの敵を先に見つけ（決断「高所から見張る」）、ライダーは2区画進めて（「騎乗で駆け抜ける」）、アサシンは偵察が強く（「気配を消して偵察」）、キャスターは使い魔が多く見つかりにくく、陣地や道具を作れます。バーサーカーは「狂化を解き放つ」。</li>
-  <li><b>キャラメイク</b>：タイトル画面の「主人公を作る」か、検証タブから。ダイスを振ってキャラシート（生まれ・魔術回路・能力・役割・追加ロール・スキル・運命・内面）を埋め、自分だけの主人公を作れます。振り直しは3回まで（運がB以上なら4回）、どこにもAが出なければ1つだけAにできます。完成したら、選んだ英霊の元のマスターと入れ替わって参加します。各段階の「天の声を聞く」で、項目の意味と出た結果への一言が聞けます。名前は日本人風／出身地に合わせるから選べ、容姿・願い・来歴は下書きが自動で入ります（消して書き換えられます）。</li>
+  <li><b>キャラメイク</b>：タイトル画面の「主人公を作る」か、≡ メニューの「検証」から。ダイスを振ってキャラシート（生まれ・魔術回路・能力・役割・追加ロール・スキル・運命・内面）を埋め、自分だけの主人公を作れます。振り直しは3回まで（運がB以上なら4回）、どこにもAが出なければ1つだけAにできます。完成したら、選んだ英霊の元のマスターと入れ替わって参加します。各段階の「天の声を聞く」で、項目の意味と出た結果への一言が聞けます。名前は日本人風／出身地に合わせるから選べ、容姿・願い・来歴は下書きが自動で入ります（消して書き換えられます）。</li>
   <li><b>フキダシボタン</b>（再生ボタンの並び）：時間帯の区切りで再生が止まった時（ボタンが金色に光ります）に、自分の英霊に「相談する」（状況に応じた助言）・「話しかける」（日常会話）・「様子を見る」（独り言）。英霊の口調で話します。1日6回まで（その日最初の会話で絆+1）。話しすぎたり、続けて押しすぎたりするとツッコミが入ります。</li>
   <li><b>宝具の真名解放</b>：英霊の真名を知っていて絆が「協調」以上（真名を明かしていない英霊なら「信頼」以上）になると、英霊が宝具の性質を語り、使いどころを主に委ねてくれます。以後、英霊は主の命令か、追い詰められた時にだけ宝具を使います。決断「宝具の真名解放を命じる」（次の戦い・1日以内）か、戦い方の指示「宝具の真名解放を命じる」で使わせます。対人宝具は一騎打ちで、対軍・対城宝具は乱戦で強く、街中で範囲の宝具を使うと騒ぎが大きくなります。</li>
   <li>聖杯戦争が終わると、主人公の結末（<b>エンディング</b>）と後日談が表示されます。</li>
@@ -1140,7 +1220,7 @@ ${ARTS_TABLE}
 <ul>
   <li>教会にいる監督役は、脱落を全陣営に通達し、騒乱度の高い戦いの当事者に警告し、警告が重なった陣営には<b>討伐令</b>（倒した陣営に、監督役が預かる<b>預託令呪</b>から一画）を出します。討伐令は1回の聖杯戦争で<b>3回まで</b>。監督役は<b>霊器盤</b>で現界中のクラスを把握しており、決断「監督役に会いに行く」で情報を聞き出したり、保護を求めたりできます。</li>
   <li>監督役には裏の顔があることも：<b>裏マスター</b>（主を失ったはぐれサーヴァントと密かに契約し、隠れた陣営として潜伏。終盤に正体を現して参戦）／<b>聖杯狙い</b>（都合のいい陣営を討伐令の標的にし、情報を横流しし、保護したマスターの令呪を回収する）。</li>
-  <li>不審な兆候を見るたびに「疑念」が溜まり（「地図・監督役」タブで確認できます）、一定を超えると告発・取引の選択が来ます。</li>
+  <li>不審な兆候を見るたびに「疑念」が溜まり（「情報」タブの「地図・監督役」で確認できます）、一定を超えると告発・取引の選択が来ます。</li>
 </ul>
 <h3>召喚形式・真名の開示・はぐれと再契約</h3>
 <ul>
@@ -1230,12 +1310,24 @@ function init() {
   if (st.mapMode) $('mapModeSelect').value = st.mapMode;
   $('helpView').innerHTML = HELP_HTML;
   bind();
+  $('btnTutorialAgain')?.addEventListener('click', async () => { // ≡ メニューの「使い方」：天の声の案内をもう一度
+    if (app.state && !app.state.over && app.state.log.length > 30 && !(await askConfirm('いまの聖杯戦争をやめて、天の声の案内から新しく始めます。よろしいですか？（セーブした記録は、あとからロードできます）', { ok: '案内を見る' }))) return;
+    stopPlay(); app.custom = { ...(app.custom || {}), on: false }; saveStore({ custom: app.custom }); renderCustomInfo?.();
+    startTutorial();
+  });
   newGame(st.seed || randomSeedString());
   // タイトル画面：タップでゲームへ（初回はそのあと難易度を選んでもらう）
   const start = () => {
     const t = $('titleScreen'); if (t.hidden) return;
     t.classList.add('leaving');
-    setTimeout(() => { t.hidden = true; if (!st.difficulty) $('diffModal').hidden = false; else startPlay(); }, 350);
+    setTimeout(() => {
+      t.hidden = true;
+      const s2 = loadStore();
+      if (app.custom?.on) { app.starter = null; if (!s2.difficulty) $('diffModal').hidden = false; else startPlay(); return; } // 自作の主人公：今までどおり
+      if (!s2.tutorialDone) { startTutorial(); return; } // 初めて：天の声のチュートリアル
+      // 2回目から：英霊は毎回ランダム（ルーラーは除く）
+      quickStart();
+    }, 350);
   };
   if (hasSave('auto')) {
     const c = $('btnTitleContinue'); c.hidden = false;
@@ -1248,5 +1340,7 @@ function init() {
   $('titleScreen').addEventListener('click', start);
   $('titleScreen').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); start(); } });
   $('titleScreen').focus();
+  $('titleVoice')?.addEventListener('click', (e) => e.stopPropagation());
+  showTitleVoice();
 }
 init();

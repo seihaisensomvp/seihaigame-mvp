@@ -806,3 +806,59 @@ body.cm-open { overflow: hidden; }
 .cl-mvp > summary .cl-num { color: var(--muted); }
 .cl-mvp > .cl-ver { margin-top: 6px; }
 .title-sub { margin: 2px 0 0; font-family: var(--font); font-size: clamp(13px, 3.6vw, 18px); letter-spacing: .12em; color: #ffe7a8; opacity: .75; font-style: italic; }
+
+/* ===== 天の声のチュートリアル（js/ui/tutorial.js） ===== */
+.tutorial { position: fixed; inset: 0; z-index: 90; overflow-y: auto; padding: 24px 16px; background: radial-gradient(ellipse at top, #1b2540, #07080f 75%); color: #dfe8ff; }
+.tu-inner { max-width: 560px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+.tu-voice { padding: 14px 16px; border: 1px solid #5f7fc0; border-radius: 10px; background: rgba(15, 19, 34, .85); }
+.tu-voice b { display: block; font-size: 12px; letter-spacing: .3em; color: #8fb6ff; margin-bottom: 6px; }
+.tu-voice p { margin: 0 0 10px; font-family: var(--font); line-height: 1.9; }
+.tu-voice p:last-child { margin-bottom: 0; }
+.tu-head { color: #ffdf94; font-weight: 600; }
+.tu-go { text-align: center; font-size: 18px; color: #ffdf94; }
+.tu-nav { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tu-skip { margin-right: auto; background: transparent; border: none; color: #8fa3c8; text-decoration: underline; padding: 6px 2px; }
+.tu-cards { display: grid; gap: 10px; }
+.tu-card { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; padding: 12px 14px; background: #161c30; border: 1px solid #3b4a72; border-radius: 10px; color: inherit; }
+.tu-card:hover, .tu-card:focus-visible { border-color: #8fb6ff; background: #1c2440; }
+.tu-card.on { border-color: #ffdf94; box-shadow: 0 0 0 1px #ffdf94 inset; background: #221f2e; }
+.tu-class { font-size: 12px; letter-spacing: .2em; color: #8fb6ff; }
+.tu-alias { font-family: var(--font); font-size: 16px; color: #ffdf94; }
+.tu-look { font-size: 13px; line-height: 1.6; color: #b8c4e0; }
+.tu-tag { margin-top: 2px; font-size: 13px; color: #dfe8ff; }
+.tu-confirm { padding: 12px 14px; border: 1px solid #ffdf94; border-radius: 10px; background: rgba(34, 31, 46, .9); }
+.tu-confirm p { margin: 0 0 10px; font-family: var(--font); }
+.tu-diff button { text-align: left; }
+/* タイトル画面：キャラメイクを勧める */
+.title-voice { max-width: 420px; margin: 14px auto 4px; padding: 10px 12px; border: 1px solid #5f7fc0; border-radius: 8px; background: rgba(15, 19, 34, .85); color: #dfe8ff; text-align: left; cursor: default; }
+.title-voice b { display: block; font-size: 11px; letter-spacing: .3em; color: #8fb6ff; margin-bottom: 4px; }
+.title-voice p { margin: 0; font-family: var(--font); font-size: 13px; line-height: 1.8; }
+.title-cm.recommend { border-color: #ffdf94; color: #ffdf94; box-shadow: 0 0 14px rgba(255, 223, 148, .35); }
+
+/* ===== タブのまとまり：進める（戦況・決断）／調べる（情報・記録）／≡ メニュー ===== */
+.tabs { overflow: visible; align-items: flex-end; gap: 10px; }
+.tab-group { display: flex; gap: 3px; padding: 3px 3px 0; border-radius: 8px 8px 0 0; }
+.tg-play { background: rgba(224, 176, 74, .12); border: 1px solid rgba(224, 176, 74, .55); border-bottom: none; }
+.tg-play .tab { color: #ffdf94; border-color: rgba(224, 176, 74, .5); font-weight: 600; }
+.tg-play .tab.is-active { background: #e0b04a; border-color: #e0b04a; color: #1a1206; }
+.tg-play .tab.is-active .badge { background: #1a1206; color: #ffdf94; }
+.tg-info .tab { font-size: 13px; }
+.tg-play.coach { box-shadow: 0 0 14px rgba(255, 223, 148, .55); animation: coachGlow 1.4s ease-in-out infinite alternate; }
+@keyframes coachGlow { from { box-shadow: 0 0 2px rgba(255, 223, 148, .2); } to { box-shadow: 0 0 16px rgba(255, 223, 148, .7); } }
+@media (prefers-reduced-motion: reduce) { .tg-play.coach { animation: none; } }
+.tab-menu-wrap { position: relative; margin-left: auto; display: flex; }
+.tab-menu { font-size: 16px; line-height: 1; padding: 6px 12px; }
+.tab-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; display: flex; flex-direction: column; min-width: 210px; padding: 4px; background: var(--card); border: 1px solid var(--accent); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .6); }
+.tab-menu-list[hidden] { display: none; }
+.tab-menu-list button { text-align: left; background: transparent; border: none; border-radius: 6px; padding: 10px 12px; color: var(--text); white-space: nowrap; }
+.tab-menu-list button:hover, .tab-menu-list button:focus-visible { background: #232a44; }
+.tab-coach { flex-basis: 100%; display: flex; align-items: center; gap: 8px; margin: 2px 0 4px; padding: 6px 10px; border: 1px solid #5f7fc0; border-radius: 8px; background: #0f1322; color: #dfe8ff; font-size: 12px; line-height: 1.6; }
+.tab-coach[hidden] { display: none; }
+.tab-coach b { flex: none; font-size: 11px; letter-spacing: .2em; color: #8fb6ff; }
+.tab-coach span { flex: 1; }
+.tab-coach button { flex: none; }
+/* 「情報」タブの中の切り替え（陣営／地図・監督役） */
+.subtabs { display: flex; gap: 6px; margin: 0 0 8px; }
+.subtab { padding: 6px 14px; border-radius: 16px; background: transparent; border: 1px solid var(--line); color: var(--muted); cursor: pointer; }
+.subtab.is-active { color: var(--text); border-color: var(--accent); background: var(--card); }
+.subtab.glow { color: #0d0f16; background: #4fd1c5; border-color: #4fd1c5; }

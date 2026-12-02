@@ -211,7 +211,7 @@ export function turnEnding(state, me, api) {
 }
 
 // ---------- 表示 ----------
-/** 陣営タブ（主人公の英霊） */
+/** 情報タブの「陣営」（主人公の英霊） */
 export function turnLabel(state, f) {
   const t = f?.turn; if (!f?.alive || !t) return null;
   const tv = turnOf(f); const theme = first(tv.data.theme) || TURN_TYPES[tv.type]?.name || '';

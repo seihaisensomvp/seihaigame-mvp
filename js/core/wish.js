@@ -254,7 +254,7 @@ export function wishEnding(state, me, api) {
 }
 
 // ---------- 表示 ----------
-/** 陣営タブの言葉（主人公だけ） */
+/** 情報タブの「陣営」の言葉（主人公だけ） */
 export function wishLabel(state, me) {
   if (!me?.alive) return null;
   if (!hasWish(me.servant)) return { head: TX.state.none, sub: '' };

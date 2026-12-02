@@ -207,7 +207,7 @@ export function goodsBoost(state, f) {
   return { money: Math.round((1 + lv.buzz / G.moneyBuzz) * 100) / 100, mana: r0(state.rng.int(G.mana[0], G.mana[1]) * (1 + lv.buzz / G.manaBuzz)), text: TX.goodsAfter, manaText: TX.goodsMana, line: f.servant.live?.台詞?.物販 };
 }
 
-/** 陣営タブ（自陣営）に出す行 */
+/** 情報タブの「陣営」（自陣営）に出す行 */
 export function liveRows(f) {
   if (!canLive(f)) return [];
   const lv = liveOf(f);

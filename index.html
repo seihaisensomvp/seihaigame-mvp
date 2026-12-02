@@ -17,6 +17,7 @@
       <p class="title-ver" id="titleVer"></p>
       <p class="title-tap">タップするとスタート</p>
       <button id="btnTitleContinue" class="title-cm" hidden>つづきから（オートセーブ）</button>
+      <div id="titleVoice" class="title-voice" hidden><b>天の声</b><p></p></div>
       <button id="btnTitleCharmake" class="title-cm">主人公を作る（キャラメイク）</button>
       <button id="btnTitleVets" class="title-cm" hidden>記録したマスターで始める</button>
     </div>
@@ -24,17 +25,29 @@
   </div>
   <header class="app-header">
     <h1><span data-game-name>聖杯戦争MVP</span> <small>ベータ版</small></h1>
+    <!-- タブは3つのまとまり：進める（戦況・決断）／調べる（情報・記録）／その他（≡ メニュー） -->
     <nav class="tabs" role="tablist">
-      <button class="tab is-active" data-tab="battle">戦況</button>
-      <button class="tab" data-tab="decisions">決断<span id="decBadge" class="badge" hidden></span></button>
-      <button class="tab" data-tab="factions">陣営</button>
-      <button class="tab" data-tab="map">地図・監督役</button>
-      <button class="tab" data-tab="records">記録</button>
-      <button class="tab" data-tab="verify">検証</button>
-      <button class="tab" data-tab="settings">設定テキスト</button>
-      <button class="tab" data-tab="help">使い方</button>
-      <button class="tab" data-tab="about">このゲームについて</button>
+      <span class="tab-group tg-play" aria-label="進める">
+        <button class="tab is-active" data-tab="battle">戦況</button>
+        <button class="tab" data-tab="decisions">決断<span id="decBadge" class="badge" hidden></span></button>
+      </span>
+      <span class="tab-group tg-info" aria-label="調べる">
+        <button class="tab" data-tab="info">情報</button>
+        <button class="tab" data-tab="records">記録</button>
+      </span>
+      <span class="tab-menu-wrap">
+        <button class="tab tab-menu" id="btnTabMenu" aria-haspopup="true" aria-expanded="false" aria-label="そのほかの画面">≡</button>
+        <span id="tabMenu" class="tab-menu-list" role="menu" hidden>
+          <button role="menuitem" data-go="help">使い方</button>
+          <button role="menuitem" data-go="about">このゲームについて</button>
+          <button role="menuitem" data-go="post">サーヴァントを投稿</button>
+          <button role="menuitem" data-go="verify">検証（開発者向け）</button>
+          <button role="menuitem" data-go="settings">設定テキスト（開発者向け）</button>
+        </span>
+      </span>
     </nav>
+    <!-- 初めての1日目だけ：進めるのはこの2つだけ、という案内（一度押せば消える） -->
+    <div id="tabCoach" class="tab-coach" hidden><b>天の声</b><span>――迷ったら、「戦況」と「決断」の二つだけで進められる。ほかは、調べたい時に開けばよい。</span><button id="btnTabCoach" class="mini-btn">わかった</button></div>
   </header>
 
   <main>
@@ -93,6 +106,7 @@
 
     <!-- ===== 陣営 ===== -->
     <section class="panel-page" id="page-factions">
+      <div class="subtabs" role="tablist" aria-label="情報"><button class="subtab" data-sub="factions">陣営</button><button class="subtab" data-sub="map">地図・監督役</button></div>
       <div id="factionList" class="faction-list"></div>
       <div class="card"><h2>真名・推理のまとめ</h2>
         <div id="intelSheet"></div>
@@ -103,6 +117,7 @@
     </section>
     <!-- ===== 地図（詳細） ===== -->
     <section class="panel-page" id="page-map">
+      <div class="subtabs" role="tablist" aria-label="情報"><button class="subtab" data-sub="factions">陣営</button><button class="subtab" data-sub="map">地図・監督役</button></div>
       <div id="stageInfo" class="stage-info"></div>
       <p class="hint">エリアをタップすると、その場所の説明が出ます。</p>
       <div id="mapView" class="map-view"></div>
@@ -325,7 +340,7 @@
         <h3>■ あなたのサーヴァントを聖杯戦争に</h3>
         <p>タイトルの MVP は「More Valiants, Please!（もっと英霊を！）」の頭文字です。鯖鱒wikiなどで作ったあなたのサーヴァントを、このゲームに参加させられます。</p>
         <ol>
-          <li><b>検証タブ</b>の「サーヴァントデータ作成」を開き、鯖鱒wikiのテンプレートの文を貼り付けて「貼り付けた内容を読み取る」を押します（項目ごとに手で書き足すこともできます）。</li>
+          <li><b>≡ メニュー</b>の「サーヴァントを投稿」を開き（「サーヴァントデータ作成」の画面）、鯖鱒wikiのテンプレートの文を貼り付けて「貼り付けた内容を読み取る」を押します（項目ごとに手で書き足すこともできます）。</li>
           <li>「このサーヴァントで遊ぶ」で、そのまま自分のサーヴァントで遊べます（あなたのブラウザの中だけ）。</li>
           <li>ほかの人も遊べるようにしたい時は、「テキストをコピー」（または「.txt で保存」）で、できあがったテキストを<span class="fb-dest-text">開発者（Discord など）</span>に送ってください。</li>
         </ol>
@@ -372,7 +387,7 @@
     <div class="nb-head">
       <div class="nb-tabs" role="tablist">
         <button class="nb-tab is-active" data-nb="memo" role="tab">メモ</button>
-        <button class="nb-tab" data-nb="info" role="tab">情報</button>
+        <button class="nb-tab" data-nb="info" role="tab">状況</button>
         <button class="nb-tab" data-nb="hint" role="tab">ヒント・心得</button>
         <button class="nb-tab" data-nb="guide" role="tab">指南</button>
       </div>
@@ -462,6 +477,9 @@
     </div>
   </div>
 
+  <!-- 天の声のチュートリアル（初めて遊ぶ時だけ。js/ui/tutorial.js） -->
+  <div id="tutorial" class="tutorial" hidden role="dialog" aria-modal="true" aria-label="天の声"></div>
+
   <!-- キャラメイク（専用画面） -->
   <div id="charmake" class="charmake" hidden></div>
 
@@ -470,7 +488,7 @@
     <div class="modal-box">
       <div class="modal-eyebrow">はじめに</div>
       <h2 id="diffTitle">難易度を選んでください</h2>
-      <p>あとから「検証」タブで変えられます（変えると最初からやり直し）。</p>
+      <p>あとから≡ メニューの「検証」で変えられます（変えると最初からやり直し）。</p>
       <div class="dec-options">
         <button data-diff="簡単"><b>簡単</b><small>敵の攻撃が弱く（×0.85）、こちらは強め（×1.12）。他陣営と仲良くなりやすく、同盟も結びやすい</small></button>
         <button data-diff="普通"><b>普通</b><small>補正なし</small></button>
