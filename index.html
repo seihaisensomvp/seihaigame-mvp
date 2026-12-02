@@ -1,0 +1,503 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>聖杯戦争MVP ベータ版</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- タイトル画面 -->
+  <div id="titleScreen" class="title-screen" role="button" tabindex="0" aria-label="タップするとスタート">
+    <div class="title-inner">
+      <div class="title-crest" aria-hidden="true">◆</div>
+      <h1 class="title-logo" data-game-name>聖杯戦争MVP</h1>
+      <p class="title-sub" data-game-sub>More Valiants, Please!</p>
+      <p class="title-stage">― ベータ版 ―</p>
+      <p class="title-ver" id="titleVer"></p>
+      <p class="title-tap">タップするとスタート</p>
+      <button id="btnTitleContinue" class="title-cm" hidden>つづきから（オートセーブ）</button>
+      <button id="btnTitleCharmake" class="title-cm">主人公を作る（キャラメイク）</button>
+      <button id="btnTitleVets" class="title-cm" hidden>記録したマスターで始める</button>
+    </div>
+    <p class="title-dev">本作は「Fate」シリーズ（TYPE-MOON）の<b>非公式ファンメイド作品（二次創作）</b>です。<br>TYPE-MOONおよび関係各社とは一切関係ありません。無料で公開しています。<br>※ベータ版です。不具合や仕様の変更があり、版が上がると古いセーブの展開が変わることがあります</p>
+  </div>
+  <header class="app-header">
+    <h1><span data-game-name>聖杯戦争MVP</span> <small>ベータ版</small></h1>
+    <nav class="tabs" role="tablist">
+      <button class="tab is-active" data-tab="battle">戦況</button>
+      <button class="tab" data-tab="decisions">決断<span id="decBadge" class="badge" hidden></span></button>
+      <button class="tab" data-tab="factions">陣営</button>
+      <button class="tab" data-tab="map">地図・監督役</button>
+      <button class="tab" data-tab="records">記録</button>
+      <button class="tab" data-tab="verify">検証</button>
+      <button class="tab" data-tab="settings">設定テキスト</button>
+      <button class="tab" data-tab="help">使い方</button>
+      <button class="tab" data-tab="about">このゲームについて</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ===== 戦況（上：地図／中央：ログ／下：時間帯・方針・再生） ===== -->
+    <section class="panel-page is-active" id="page-battle">
+      <div class="battle-main">
+        <div class="mini-map card" id="miniMapCard">
+          <div id="miniMap" class="mini-map-view" aria-label="戦域図（エリアをタップすると移動先に指定）"></div>
+          <div class="mini-map-bar"><span id="destInfo" class="dest-info">エリアをタップすると移動先に指定できます</span><button id="btnMapToggle" class="small-btn" aria-pressed="false">地図を小さく</button></div>
+        </div>
+
+        <div class="card log-card">
+          <div class="log-wrap">
+            <div id="logView" class="log-view" aria-live="polite"></div>
+            <button id="btnNewLogs" class="new-logs" hidden>▼ 新しいログ</button>
+          </div>
+        </div>
+
+        <div class="dock" aria-label="操作">
+          <div class="dock-row dock-status">
+            <div class="status-line" id="statusLine">-</div>
+            <button id="btnMemo" class="mini-btn" aria-expanded="false" aria-controls="memoPanel" title="この聖杯戦争のメモ（自由に書き留められます）">メモ</button>
+            <button id="btnSaveMenu" class="mini-btn" title="セーブ／ロード・不具合の報告">セーブ</button>
+          </div>
+          <div class="dock-row">
+            <label class="hud-field" for="policySelect">方針<span class="qm-slot" data-q="方針"></span> <select id="policySelect"></select></label>
+          </div>
+          <div class="dock-row">
+            <button id="btnPlay" class="primary play" aria-pressed="false" title="自動で読み進め、時間帯も自動で切り替わります">▶ 再生</button>
+            <button id="btnNext" title="次のログを1件表示（ログが尽きたら次の時間帯へ）">次へ</button>
+            <button id="btnToSep" title="次の区切り（1つの状況の終わり）まで表示">区切りまで</button>
+            <button id="btnFastEnd" class="fast-end" hidden title="もう戦いに加われないので、結末まで一気に進めます">結末まで早送り</button>
+            <span class="talk-wrap">
+              <button id="btnTalk" class="talk-btn" aria-label="サーヴァントと話す" aria-expanded="false" title="サーヴァントと話す">
+                <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-4.5 3.5V17H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="11" r="1.1" fill="currentColor"/><circle cx="12" cy="11" r="1.1" fill="currentColor"/><circle cx="15.5" cy="11" r="1.1" fill="currentColor"/></svg><span id="talkLeft" class="talk-left"></span>
+              </button>
+              <span id="talkMenu" class="talk-menu" hidden role="menu">
+                <button role="menuitem" data-talk="advice">相談する</button>
+                <button role="menuitem" data-talk="chat">話しかける</button>
+                <button role="menuitem" data-talk="mutter">様子を見る</button>
+              </span>
+            </span>
+            <select id="speedSelect" aria-label="再生の速さ">
+              <option value="ゆっくり読む">ゆっくり読む</option>
+              <option value="読書ペース" selected>読書ペース</option>
+              <option value="固定3秒">3秒ごと</option>
+              <option value="固定1.5秒">1.5秒ごと</option>
+              <option value="速め">速め</option>
+            </select>
+          </div>
+          <div class="dock-row quick-dec" id="quickDec" hidden aria-label="おすすめの決断"></div>
+          <div class="queue-info" id="queueInfo"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== 陣営 ===== -->
+    <section class="panel-page" id="page-factions">
+      <div id="factionList" class="faction-list"></div>
+      <div class="card"><h2>真名・推理のまとめ</h2>
+        <div id="intelSheet"></div>
+        <div id="intelDebug" hidden></div>
+        <div id="relationDebug" hidden></div>
+        <div id="policyDebug" hidden></div>
+      </div>
+    </section>
+    <!-- ===== 地図（詳細） ===== -->
+    <section class="panel-page" id="page-map">
+      <div id="stageInfo" class="stage-info"></div>
+      <p class="hint">エリアをタップすると、その場所の説明が出ます。</p>
+      <div id="mapView" class="map-view"></div>
+      <div id="areaInfo"></div>
+      <div id="mapDetail" class="map-detail"></div>
+      <div class="card"><h2>監督役</h2><div id="overseerInfo"></div></div>
+    </section>
+    <!-- ===== 決断・行動の設定 ===== -->
+    <section class="panel-page" id="page-decisions">
+      <div class="card">
+        <h2>決断<span class="qm-slot" data-q="決断"></span></h2>
+        <p class="hint">条件を満たすと解禁される大きな行動です。実行の前に確認があります。</p>
+        <div id="decisionList"></div>
+      </div>
+      <div class="card">
+        <h2>行動の設定</h2>
+        <div class="hud-row">
+          <label class="hud-field" for="diploSelect">申し出<span class="qm-slot" data-q="申し出"></span>
+            <select id="diploSelect">
+              <option value="都度選ぶ">都度選ぶ（重大な選択）</option>
+              <option value="自動">自動（思考回路で判断）</option>
+              <option value="受ける">すべて受ける</option>
+              <option value="断る">すべて断る</option>
+            </select>
+          </label>
+          <label class="hud-field" for="lifeSelect">生活<span class="qm-slot" data-q="生活"></span>
+            <select id="lifeSelect">
+              <option value="自動">自動（眠気と日常に合わせる）</option>
+              <option value="専念">聖杯戦争に専念する</option>
+              <option value="日常優先">日常生活を優先する</option>
+            </select>
+          </label>
+          <label class="hud-field" for="encSelect">遭遇時<span class="qm-slot" data-q="遭遇時"></span>
+            <select id="encSelect">
+              <option value="都度選ぶ">都度選ぶ</option>
+              <option value="自動">自動で判定</option>
+            </select>
+          </label>
+          <label class="hud-field" for="battleSelect">戦闘<span class="qm-slot" data-q="戦闘"></span>
+            <select id="battleSelect">
+              <option value="自動">自動（おまかせ）</option>
+              <option value="都度指示する">戦い方を都度指示する</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint" id="policyHint"></p>
+      </div>
+    </section>
+    <!-- ===== 指南（初心者向けのまとめ） ===== -->
+    <section class="panel-page" id="page-guide"><div id="guideView"></div></section>
+    <!-- ===== 記録（図鑑・実績・スコア） ===== -->
+    <section class="panel-page" id="page-records"><div id="recordsView"></div></section>
+
+    <!-- ===== 検証（シード・数値表示・一括進行） ===== -->
+    <section class="panel-page" id="page-verify">
+      <div class="card verify-grid">
+        <div class="vb-group">
+          <label for="seedInput">マップシード</label>
+          <input id="seedInput" type="text" spellcheck="false" autocomplete="off">
+          <button id="btnSeedApply" title="入力したシードで作り直す">このシードで再生成</button>
+          <button id="btnSeedRandom" title="新しいシードを発行して再生成">ランダムシード</button>
+          <span class="vb-current">現在: <code id="seedCurrent">-</code></span>
+        </div>
+      </div>
+      <div class="card">
+        <h2>自作の主人公（キャラメイク）</h2>
+        <p class="hint">ダイスを振ってキャラシートを埋め、自分だけの主人公マスターを作れます。</p>
+        <div class="pairing-btns"><button id="btnCharmake">キャラメイクを開く</button><label class="toggle"><input type="checkbox" id="optCustom"> 自作の主人公で遊ぶ</label></div>
+        <p class="hint" id="customInfo"></p>
+      </div>
+      <div class="card pairing-card">
+        <h2>マスターとサーヴァントの組み合わせ</h2>
+        <p class="hint">シードはそのままで、組み合わせだけを入れ替えて試せます。英霊の欄を選ぶと、その英霊を持っていたマスターと入れ替わります。変更すると最初からやり直します。</p>
+        <div class="pairing-head">
+          <span>シード <code id="pairSeed">-</code>（固定）／ 組み合わせ：<b id="pairState">初期値</b></span>
+          <span class="pairing-btns"><button id="btnPairShuffle">サーヴァントをシャッフル</button><button id="btnPairReset">初期値に戻す</button></span>
+        </div>
+        <label class="hud-field npc-mode">参加する英霊 <select id="warSizeSelect"><option value="5">5騎</option><option value="6">6騎</option><option value="7">7騎（標準）</option><option value="8">8騎</option><option value="9">9騎</option><option value="すべて">登録している全員</option></select></label>
+        <label class="hud-field npc-mode">NPCのマスター <select id="npcModeSelect"><option value="ランダム">ランダム生成（毎回ちがう人物）</option><option value="開発版">開発版のマスター（固定）</option></select></label>
+        <div id="pairingTable" class="pairing-table"></div>
+      </div>
+      <div class="card arcana-card">
+        <h2>大アルカナ（この聖杯戦争の運命）</h2>
+        <p class="hint">聖杯戦争の始まりに、22枚の大アルカナから3枚（「運命の輪」が出たら5枚）がシードで選ばれ、展開に色を付けます。どのカードが出たかは、ふだんは結末の後まで分かりません。ここでは検証のために、カードを指定して始められます（指定しない欄は乱数で選びます）。<b>効果が入っているのは22枚のうち16枚です。残りの6枚（魔術師・女教皇・皇帝・隠者・審判・世界）は今は記録だけで、順に入れていきます。</b>「女帝」はNPCのマスターをランダム生成する時だけ効きます。</p>
+        <div id="arcanaForce" class="arcana-force"></div>
+        <div class="pairing-btns"><button id="btnArcanaApply">この指定で作り直す</button><button id="btnArcanaClear">指定を消す</button></div>
+        <div id="arcanaDebug"></div>
+      </div>
+      <div class="card verify-grid">
+        <div class="vb-group">
+          <label for="difficultySelect">難易度</label>
+          <select id="difficultySelect">
+            <option value="簡単">簡単</option>
+            <option value="普通" selected>普通</option>
+            <option value="難しい">難しい</option>
+          </select>
+          <label for="balanceSelect">強さ補正</label>
+          <select id="balanceSelect">
+            <option value="raw">補正なし</option>
+            <option value="soft" selected>ソフトキャップ</option>
+            <option value="normalize">平均へ圧縮</option>
+          </select>
+          <label for="mapModeSelect">舞台</label>
+          <select id="mapModeSelect">
+            <option value="random" selected>ランダム生成</option>
+            <option value="preset">設定テキストのロケーション</option>
+          </select>
+          <label for="areaCountSelect">エリア数</label>
+          <select id="areaCountSelect">
+            <option value="">自動(10〜13)</option>
+            <option>8</option><option>10</option><option>12</option><option>14</option>
+          </select>
+        </div>
+        <div class="vb-group">
+          <label for="playerSelect">主人公</label>
+          <select id="playerSelect"></select>
+        </div>
+        <div class="vb-group toggles">
+          <label class="toggle"><input type="checkbox" id="optStats"> 内部数値（真名・他陣営の秘密は「他陣営も表示」で）</label>
+          <label class="toggle"><input type="checkbox" id="optLogDetail"> ログに計算根拠</label>
+          <label class="toggle"><input type="checkbox" id="optMapDetail"> マップ詳細</label>
+        </div>
+        <div class="vb-group">
+          <button id="btnPhase">1フェイズ進める</button>
+          <button id="btnTurn">1ターン進める</button>
+          <input id="multiTurns" type="number" min="1" max="50" value="5" aria-label="一括進行ターン数">
+          <button id="btnMulti">ターン一括進行</button>
+          <button id="btnSkip">ログをすべて表示</button>
+          <button id="btnReset" class="danger">リセット</button>
+        </div>
+        <div class="vb-group">
+          <label class="toggle"><input type="checkbox" id="optInstantMulti"> 一括進行はログを即時表示</label>
+          <label class="toggle"><input type="checkbox" id="optNoFlavor"> フレーバー省略（情景・日常会話・台詞・心の声を隠す）</label>
+          <label class="toggle"><input type="checkbox" id="optSpoiler"> 他陣営も表示（主人公が知り得ないログ・位置・状態）</label>
+          <label class="toggle"><input type="checkbox" id="optPauseSlot"> 時間帯の終わりで再生を止める（方針・決断の確認用）</label>
+          <label class="toggle"><input type="checkbox" id="optGlossary"> 用語の横に「？」を表示する</label>
+          <label class="toggle"><input type="checkbox" id="optAutoDecide"> 一括進行中の選択は自動で選ぶ（最初の選択肢）</label>
+          <label class="toggle"><input type="checkbox" id="optQuietFull"> 静かな時間帯も全文を表示（ふだんは1行の要約にまとめる）</label>
+        </div>
+      </div>
+      <div class="card sf-card">
+        <h2>サーヴァントデータ作成（鯖鱒wikiから）</h2>
+        <div id="svFormBox"></div>
+      </div>
+    </section>
+
+    <!-- ===== 設定テキスト ===== -->
+    <section class="panel-page" id="page-settings">
+      <div class="card">
+        <p class="hint">鯖鱒wiki風の「キー: 値」テキストか、JSONを編集して［反映］を押すと、ゲームデータに変換して新しい聖杯戦争を始めます。編集内容はブラウザに自動保存されます。</p>
+        <div class="row buttons">
+          <button id="btnApplyText" class="primary">反映してゲーム再生成</button>
+          <button id="btnSample">サンプルに戻す</button>
+        </div>
+        <div id="parseResult" class="parse-result"></div>
+      </div>
+      <div class="settings-grid">
+        <div class="card"><h2>サーヴァント</h2><textarea id="txtServants" spellcheck="false"></textarea></div>
+        <div class="card"><h2>マスター</h2><textarea id="txtMasters" spellcheck="false"></textarea></div>
+        <div class="card"><h2>ロケーション</h2><textarea id="txtLocations" spellcheck="false"></textarea></div>
+        <div class="card"><h2>追加データ（JSON / AI一括生成用）</h2><textarea id="txtJson" spellcheck="false"></textarea></div>
+      </div>
+      <div class="card">
+        <h2>解析結果（自動算出値）</h2>
+        <div id="calcPreview"></div>
+      </div>
+    </section>
+
+    <!-- ===== 使い方 ===== -->
+    <section class="panel-page" id="page-help">
+      <div class="card prose" id="helpView"></div>
+    </section>
+
+    <!-- ===== このゲームについて ===== -->
+    <section class="panel-page" id="page-about">
+      <div class="card prose about">
+        <h2>このゲームについて</h2>
+        <p>『<span data-game-name>聖杯戦争MVP</span>』（<span data-game-sub>More Valiants, Please!</span>）は、7騎のサーヴァントとマスターによる聖杯戦争を、文章で楽しむシミュレーションゲームです。主人公のマスターとなって英霊と言葉を交わし、ほかの陣営の真名を探り、最後の一組を目指します。</p>
+
+        <h3>■ 遊ぶ時間の目安</h3>
+        <p>1回の聖杯戦争は、<b>およそ1〜1.5時間</b>です（早く決着すれば30分ほど、長引くと2時間以上）。1日が1つの章になっていて、章の終わりごとに自動でセーブされます。何日かに分けて、少しずつ遊んでください。続きから始めると「前回までのあらすじ」が流れます。</p>
+
+        <h3>■ 非公式の二次創作です</h3>
+        <p>本作は「Fate」シリーズを題材にした、ファンメイドの非公式作品です。TYPE-MOONおよび関係各社とは一切関係がありません。「Fate」シリーズおよび関連する名称・設定の権利は、TYPE-MOONに帰属します。</p>
+        <p>本作について、公式へのお問い合わせはご遠慮ください。</p>
+
+        <h3>■ 公式の素材は使っていません</h3>
+        <p>公式の画像・映像・文章・音楽・ロゴなどは使用していません。ゲーム内の文章・データ・画面デザインは、すべて独自に作成したものです。</p>
+
+        <h3>■ 無料で公開しています</h3>
+        <p>本作は無料・非営利です。広告・販売・寄付の受付は行っていません。</p>
+
+        <h3>■ 他の作品との関係について</h3>
+        <p>本作は独自に制作したものです。既存の聖杯戦争を題材にしたゲーム（同人・商業を問いません）のデータやプログラムを流用・解析（吸い出し）したものではなく、それらの派生作品・系列作品でもありません。</p>
+
+        <h3>■ 登場人物について</h3>
+        <p>歴史・伝承上の人物を題材にしていますが、人物像や逸話の解釈は創作です。実在の人物・団体・宗教とは関係ありません。</p>
+        <p>現在収録しているサーヴァント・マスターは、本作のために独自に作成したものです。一部のサーヴァントには、制作者が鯖鱒wikiのために創作した自作のデータを用いています。</p>
+        <p>一部のサーヴァントは、鯖鱒wikiの作者の方から許可をいただいたデータを用いています。データ提供（敬称略）：合鍵</p>
+        <p>登場人物（サーヴァント・マスターなど）は、開発の都合により予告なく追加・変更・削除されることがあります。</p>
+
+        <h3>■ AI（人工知能）の利用について</h3>
+        <p>本作は、制作者がAI（Anthropic社の Claude）と相談しながら作っています。プログラムと、ゲーム内の文章（地の文・汎用の台詞など）の多くは、AIが書いたものです。ゲームの仕組みや英霊の扱い、どの台詞を使うかは、制作者が確かめて決めています。</p>
+        <p>見本のサーヴァント（図鑑に「AI作」とあるもの）は、すべてAIが作成したサンプルデータです。</p>
+        <p>制作者やデータ提供者のサーヴァントにも、ゲームで使うためにAIが書き足した台詞や項目があります。もとの設定の文章は変えていません。</p>
+
+        <h3>■ 表現について</h3>
+        <p>戦闘・負傷・死亡などの描写があります。</p>
+
+        <h3>■ ベータ版について</h3>
+        <p>現在はベータ版（遊んでもらいながら仕上げていく段階）です。不具合や、予告のない仕様の変更があります。</p>
+        <ul>
+          <li>セーブ・図鑑・実績などの記録は、お使いのブラウザの中にだけ保存されます。ブラウザのデータを消すと記録も消えます。記録や入力した内容が、外部に送られることはありません。</li>
+          <li>版が上がると、古いセーブの続きが、セーブした時と少し違う展開になることがあります。</li>
+        </ul>
+
+        <h3>■ 免責事項</h3>
+        <p>本作の利用によって生じたいかなる損害についても、制作者は責任を負いかねます。あらかじめご了承ください。</p>
+
+        <h3>■ あなたのサーヴァントを聖杯戦争に</h3>
+        <p>タイトルの MVP は「More Valiants, Please!（もっと英霊を！）」の頭文字です。鯖鱒wikiなどで作ったあなたのサーヴァントを、このゲームに参加させられます。</p>
+        <ol>
+          <li><b>検証タブ</b>の「サーヴァントデータ作成」を開き、鯖鱒wikiのテンプレートの文を貼り付けて「貼り付けた内容を読み取る」を押します（項目ごとに手で書き足すこともできます）。</li>
+          <li>「このサーヴァントで遊ぶ」で、そのまま自分のサーヴァントで遊べます（あなたのブラウザの中だけ）。</li>
+          <li>ほかの人も遊べるようにしたい時は、「テキストをコピー」（または「.txt で保存」）で、できあがったテキストを<span class="fb-dest-text">開発者（Discord など）</span>に送ってください。</li>
+        </ol>
+        <ul>
+          <li>「クレジット（作者名）」に書いた名前は、図鑑に「データ提供：〇〇 さん」と表示されます。</li>
+          <li>宝具やスキルに独自の動きをさせたい時は、「独自の仕組みの希望」の欄に、文章で書いてください。制作者が仕組みにできるか相談します。</li>
+          <li>送っていただいた設定の文章（資料）は変えません。ゲームのために足す台詞や文章は、制作者が確かめてから入れます（必要なら、あなたにも確かめます）。</li>
+        </ul>
+
+        <h3>■ クレジット</h3>
+        <dl class="credits">
+          <dt>制作</dt><dd>制作者（AI の Claude と共同で制作）</dd>
+          <dt>サーヴァントのデータ提供（敬称略）</dt><dd>合鍵（2騎）</dd>
+          <dt>制作者の自作サーヴァント</dt><dd>鯖鱒wikiのために制作者が創作したデータ（9騎）</dd>
+          <dt>見本のサーヴァント</dt><dd>AIが作成したサンプルデータ（図鑑に「AI作」と表示）</dd>
+        </dl>
+
+        <h3>■ 感想・不具合を送る</h3>
+        <p>遊んだ感想を、ぜひ聞かせてください（一言だけでも嬉しいです）。戦況タブの「セーブ」からも開けます。不具合を見つけた時は「不具合を報告する」から、状況を添えた報告文を作れます。</p>
+        <div class="pairing-btns"><button id="btnFbAbout" class="primary">感想を送る</button><button id="btnBugAbout">不具合を報告する</button></div>
+
+        <h3>■ 更新履歴</h3>
+        <p class="hint">バージョンごとの主な更新内容です。見出しを押すと開きます。</p>
+        <div id="changelog" class="changelog"></div>
+
+        <p class="about-ver" id="aboutVer">バージョン：ベータ版</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- 選択（遭遇・選択・重大な選択） -->
+  <div class="modal" id="decisionModal" hidden role="dialog" aria-modal="true" aria-labelledby="decTitle">
+    <div class="modal-box">
+      <div class="modal-eyebrow" id="decEyebrow">重大な選択</div>
+      <h2 id="decTitle"></h2>
+      <p id="decText"></p>
+      <div id="decOptions" class="dec-options"></div>
+      <button id="decLater" class="dec-later" title="ログを読み返してから選ぶ">ログを見てから選ぶ</button>
+    </div>
+  </div>
+
+  <!-- 手帳（メモ・情報・ヒント・指南）：画面の上半分に開く（スマホのキーボードに隠れない） -->
+  <div id="memoPanel" class="notebook" role="dialog" aria-label="手帳" hidden>
+    <div class="nb-head">
+      <div class="nb-tabs" role="tablist">
+        <button class="nb-tab is-active" data-nb="memo" role="tab">メモ</button>
+        <button class="nb-tab" data-nb="info" role="tab">情報</button>
+        <button class="nb-tab" data-nb="hint" role="tab">ヒント・心得</button>
+        <button class="nb-tab" data-nb="guide" role="tab">指南</button>
+      </div>
+      <button id="btnMemoClose" class="mini-btn" aria-label="手帳を閉じる">閉じる</button>
+    </div>
+    <div class="nb-body" data-nbp="memo">
+      <div class="memo-head"><small>この聖杯戦争のメモ。このブラウザに自動で保存されます</small><span class="dock-sep"></span><button id="btnMemoStamp" class="mini-btn" title="いまの日と時間帯を書き込む">いまの時点</button></div>
+      <textarea id="memoText" class="memo-text" spellcheck="false" placeholder="例：アーチャーは港で見かけた。宝具は弓？ ／ ランサー陣営と休戦中（3日目まで）"></textarea>
+    </div>
+    <div class="nb-body nb-scroll" data-nbp="info" hidden><div id="nbInfo"></div></div>
+    <div class="nb-body nb-scroll" data-nbp="hint" hidden><div id="nbHint"></div></div>
+    <div class="nb-body nb-scroll" data-nbp="guide" hidden><div id="guideViewNb"></div></div>
+  </div>
+
+  <!-- セーブ／ロード -->
+  <div class="modal" id="saveModal" hidden role="dialog" aria-modal="true" aria-labelledby="saveTitle">
+    <div class="modal-box">
+      <div class="modal-eyebrow">記録</div>
+      <h2 id="saveTitle">セーブ／ロード</h2>
+      <p class="hint">記録はこのブラウザの中にだけ保存されます。オートセーブは時間帯の区切りごとに自動で上書きされます。</p>
+      <div id="saveSlots" class="save-slots"></div>
+      <p id="saveMsg" class="save-msg" role="status"></p>
+      <div class="pairing-btns"><button id="btnFbOpen" class="primary">感想を送る</button><button id="btnBugOpen">不具合を報告する</button><button id="btnSaveClose">閉じる</button></div>
+    </div>
+  </div>
+
+  <!-- あらすじ／振り返り -->
+  <div class="modal" id="recapModal" hidden role="dialog" aria-modal="true" aria-labelledby="recapTitle">
+    <div class="modal-box recap-box">
+      <div class="modal-eyebrow" id="recapEyebrow">前回までのあらすじ</div>
+      <h2 id="recapTitle"></h2>
+      <div id="recapBody" class="recap-body"></div>
+      <div id="recapVet" class="recap-vet"></div>
+      <div class="pairing-btns"><button id="btnRecapClose" class="primary">続ける</button></div>
+    </div>
+  </div>
+
+  <!-- 記録したマスター -->
+  <div class="modal" id="vetModal" hidden role="dialog" aria-modal="true" aria-labelledby="vetTitle">
+    <div class="modal-box">
+      <div class="modal-eyebrow">引き継ぎ</div>
+      <h2 id="vetTitle">記録したマスター</h2>
+      <p class="hint">聖杯戦争を生き延びたマスターは、成長・持ち物・記憶を持って、次の聖杯戦争に参加できます（お金は持ち越せません）。前の英霊と、また巡り会えることも。命を落とすと「戦没」となり、もう連れて行けません。記録はこのブラウザの中に保存されます。</p>
+      <div id="vetList"></div>
+      <div class="pairing-btns"><button id="btnVetClose">閉じる</button></div>
+    </div>
+  </div>
+
+  <!-- 不具合の報告 -->
+  <div class="modal" id="bugModal" hidden role="dialog" aria-modal="true" aria-labelledby="bugTitle">
+    <div class="modal-box">
+      <div class="modal-eyebrow">開発版</div>
+      <h2 id="bugTitle">不具合の報告</h2>
+      <p class="hint">何が起きたかを書いて「報告文をコピー」を押し、開発者に送ってください。いまの状況（日付・シード・直前のログなど）が自動で添えられます。</p>
+      <label class="bug-label" for="bugText">何が起きましたか？（例：決断を押しても何も起きない／○○の台詞がおかしい）</label>
+      <textarea id="bugText" class="bug-text" rows="4"></textarea>
+      <label class="toggle"><input type="checkbox" id="bugRepro" checked> 再現用の記録を添える（開発者が同じ状況を再現できます）</label>
+      <details class="bug-preview"><summary>送られる内容を見る</summary><pre id="bugOut"></pre></details>
+      <p id="bugMsg" class="save-msg" role="status"></p>
+      <div class="pairing-btns"><button id="btnBugCopy" class="primary">報告文をコピー</button><button id="btnBugSave">.txt で保存</button><button id="btnBugClose">閉じる</button></div>
+    </div>
+  </div>
+
+  <!-- 感想を送る（ベータ版のフィードバック。js/ui/feedback.js） -->
+  <div class="modal" id="fbModal" hidden role="dialog" aria-modal="true" aria-labelledby="fbTitle">
+    <div class="modal-box">
+      <div class="modal-eyebrow">ベータ版</div>
+      <h2 id="fbTitle">感想を送る</h2>
+      <p class="hint">答えたい所だけで大丈夫です。一言だけでも、とても嬉しいです。「感想をコピー」を押して、<span id="fbDest"></span>に貼り付けてください。遊んだ状況（版・英霊・何日目まで・結果）は自動で入ります。</p>
+      <label class="bug-label" for="fbQ1">① 最初の一日で、何をすればいいか分かりましたか？</label>
+      <select id="fbQ1s" class="fb-sel"><option value="">――</option><option>よく分かった</option><option>だいたい分かった</option><option>あまり分からなかった</option><option>分からなかった</option></select>
+      <textarea id="fbQ1" class="bug-text" rows="2" placeholder="迷った所があれば"></textarea>
+      <label class="bug-label" for="fbQ2">② 面白かった場面（ログをそのまま貼ってもOK）</label>
+      <textarea id="fbQ2" class="bug-text" rows="3"></textarea>
+      <label class="bug-label" for="fbQ3">③ 分かりにくかった・イライラした所</label>
+      <textarea id="fbQ3" class="bug-text" rows="2"></textarea>
+      <label class="bug-label" for="fbQ4">④ 強すぎ・弱すぎと感じた英霊や仕組み</label>
+      <textarea id="fbQ4" class="bug-text" rows="2"></textarea>
+      <label class="bug-label" for="fbQ5s">⑤ また遊びたいですか？</label>
+      <select id="fbQ5s" class="fb-sel"><option value="">――</option><option>5：ぜひ</option><option>4：遊びたい</option><option>3：どちらでも</option><option>2：あまり</option><option>1：もういい</option></select>
+      <textarea id="fbQ5" class="bug-text" rows="2" placeholder="理由があれば"></textarea>
+      <label class="bug-label" for="fbQ6s">⑥ 自分のサーヴァントを入れてみたいですか？</label>
+      <select id="fbQ6s" class="fb-sel"><option value="">――</option><option>入れてみたい</option><option>少し興味がある</option><option>今はいい</option></select>
+      <details class="bug-preview"><summary>送られる内容を見る</summary><pre id="fbOut"></pre></details>
+      <p id="fbMsg" class="save-msg" role="status"></p>
+      <div class="pairing-btns"><button id="btnFbCopy" class="primary">感想をコピー</button><button id="btnFbClose">閉じる</button></div>
+    </div>
+  </div>
+
+  <!-- キャラメイク（専用画面） -->
+  <div id="charmake" class="charmake" hidden></div>
+
+  <!-- 最初の難易度選び -->
+  <div class="modal" id="diffModal" hidden role="dialog" aria-modal="true" aria-labelledby="diffTitle">
+    <div class="modal-box">
+      <div class="modal-eyebrow">はじめに</div>
+      <h2 id="diffTitle">難易度を選んでください</h2>
+      <p>あとから「検証」タブで変えられます（変えると最初からやり直し）。</p>
+      <div class="dec-options">
+        <button data-diff="簡単"><b>簡単</b><small>敵の攻撃が弱く（×0.85）、こちらは強め（×1.12）。他陣営と仲良くなりやすく、同盟も結びやすい</small></button>
+        <button data-diff="普通"><b>普通</b><small>補正なし</small></button>
+        <button data-diff="難しい"><b>難しい</b><small>敵が強く（×1.1）、警戒されやすい</small></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 用語の説明 -->
+  <div class="gloss-pop" id="glossPop" hidden role="tooltip"><b id="glossTerm"></b><p id="glossText"></p></div>
+
+  <!-- 決断の確認 -->
+  <div class="modal" id="confirmModal" hidden role="dialog" aria-modal="true" aria-labelledby="cfTitle">
+    <div class="modal-box confirm">
+      <div class="modal-eyebrow">決断</div>
+      <h2 id="cfTitle"></h2>
+      <p id="cfText"></p>
+      <div id="cfMap" class="cf-map" hidden></div>
+      <div id="cfTargets" class="dec-options"></div>
+      <div class="cf-row">
+        <button id="cfRun" class="primary">実行する</button>
+        <button id="cfCancel">やめる</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="js/ui/main.js"></script>
+  <noscript>このページはJavaScriptを有効にして開いてください。</noscript>
+</body>
+</html>

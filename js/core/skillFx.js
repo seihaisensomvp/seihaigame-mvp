@@ -1,0 +1,222 @@
+// =============================================================
+// skillFx.js — スキルの効果を「系統」で判定する／宝具の使い分け
+//   鯖鱒wikiの英霊は「魔力放出（星光）」「一番星のカリスマ」「出演続行」のように
+//   独自の名前を持つので、名前の一部（系統）で効果を決める。
+//   ・魔力放出系：本気を出すと、魔力が攻撃に大きく乗る（ふだんは使わない）
+//   ・カリスマ系：攻撃・防御が少し上がる
+//   ・直感／心眼系：受けるダメージが少し減る
+//   ・続行系（戦闘続行・出演続行・不屈…）：倒れても一度（Aランク以上は二度）踏みとどまる
+//   ・宝具が複数あれば、ふだんは1つ目、追い詰められた時・決戦・主の命令では最もランクの高い「奥の手」
+// =============================================================
+const FAMILY = {
+  release: /魔力放出/,
+  charisma: /カリスマ|蔵知の司書/, // 蔵知の司書（カッサンドロス）：軍略・カリスマ系の複合
+  intuition: /直感|心眼/,
+  endure: /続行|不屈|不死身/,
+  reset: /仕切り直し|パニックカット/, // 戦いから離脱する力：撤退しやすい（ランク×4%）
+  empire: /帝国継承/,   // 国家規模の戦闘続行（ペルディッカス）：自分は聖杯戦争で一度、同盟・共闘の相手も一度だけ踏みとどまる
+};
+import { pactOf } from './bond.js';
+export const SKILL_FX = {
+  releasePerRank: 0.12,   // 魔力放出：攻撃に「魔力×ランク×これ」を上乗せ（A・魔力EXで+4.2）
+  releaseMana: 0.5,       // 魔力放出中は、通常攻撃の魔力消費が1.5倍
+  seriousHp: 0.7,         // 霊基がこれを下回ったら本気
+  seriousPower: 0.95,     // 相手の強さが自分のこれ倍以上なら、最初から本気
+  charismaPerRank: 0.01,  // カリスマ：攻撃・防御×(1+ランク×これ)
+  intuitionPerRank: 0.03, // 直感・心眼：受けるダメージ×(1−ランク×これ)
+  endureHp: 0.15,         // 続行：踏みとどまった時の霊基（最大の割合）
+  trumpHp: 0.4,           // 奥の手：霊基がこれを下回ったら
+  trumpCost: 1.3,         // 奥の手の魔力消費（ふだんの宝具の何倍か）
+  trumpPower: 1.15,       // 相手の強さがこれ倍以上なら、奥の手を切る
+  fortGuard: 0.9,         // 不撓不屈で踏みとどまった後、次の時間帯まで受けるダメージ×これ
+};
+// 拘束具の宝具（ペルディッカスの装甲）：装甲を着ている間だけ、スキルのランクが上がる（宝具効果.拘束.スキル: 不撓不屈=A, 帝国継承=A）
+const RV = { EX: 6, A: 5, B: 4, C: 3, D: 2, E: 1 };
+export function boundSkills(s) {
+  if (!s || s._released) return null;
+  const src = [].concat(s.npEffect?.拘束?.スキル || []).join(',');
+  if (!src) return null;
+  const out = [];
+  for (const x of src.split(/[,、，]/)) { const m = x.trim().match(/^(.+?)[=＝](EX|[A-E])$/); if (m) out.push([m[1].trim(), RV[m[2]]]); }
+  return out.length ? out : null;
+}
+/** スキルの実効ランク（装甲で上がる分を含む） */
+export const skillValue = (s, k) => { const b = boundSkills(s)?.find(([n]) => k.name.startsWith(n)); return b ? Math.max(k.value || 0, b[1]) : (k.value || 0); };
+const rankOf = (s, re) => Math.max(0, ...(s.skills || []).filter((k) => re.test(k.name)).map((k) => skillValue(s, k)));
+export const skillRank = (f, fam) => rankOf(f.servant, FAMILY[fam]);
+
+/** 本気かどうか（魔力放出を使う） */
+export function isSerious(state, atk, def) {
+  if (atk.sHp / atk.sMaxHp < SKILL_FX.seriousHp) return true;
+  if (def.sc.power.value >= atk.sc.power.value * SKILL_FX.seriousPower) return true;
+  if (state.factions.filter((f) => f.alive && !f.hidden).length <= 3) return true;
+  return atk.id === state.playerId && def.id === state.duelTarget;
+}
+
+/** 建国の相（劉備）：王を見つけられず、自らが王となる星。相手のカリスマ系の上乗せを打ち消す */
+export const hasFounding = (f) => (f?.servant?.skills || []).some((k) => /^建国の相/.test(k.name));
+/** 通常攻撃の攻撃値（魔力放出・カリスマ）。最初に本気を出した時だけ演出を返す */
+export function attackValue(state, atk, def, used) {
+  let v = atk.sc.combat.atk;
+  const notes = [];
+  const rel = skillRank(atk, 'release');
+  let first = false;
+  if (rel && isSerious(state, atk, def)) {
+    const add = (atk.servant.stats.mag || 0) * rel * SKILL_FX.releasePerRank;
+    v += add; notes.push(`魔力放出+${Math.round(add * 10) / 10}`);
+    if (!used[atk.id].release) { used[atk.id].release = true; first = true; }
+  }
+  const ch = hasFounding(def) ? 0 : skillRank(atk, 'charisma'); // 建国の相：相手のカリスマを打ち消す
+  if (ch) { v *= 1 + ch * SKILL_FX.charismaPerRank; notes.push(`カリスマ×${Math.round((1 + ch * SKILL_FX.charismaPerRank) * 100) / 100}`); }
+  return { value: Math.round(v * 100) / 100, notes, first, releasing: !!used[atk.id].release && rel > 0 };
+}
+/** 受ける側の軽減（カリスマ・直感／心眼） */
+export function defenseMul(def, atk = null) {
+  const ch = hasFounding(atk) ? 0 : skillRank(def, 'charisma'); const it = skillRank(def, 'intuition'); // 建国の相：相手のカリスマを打ち消す
+  return (1 - it * SKILL_FX.intuitionPerRank) / (1 + ch * SKILL_FX.charismaPerRank);
+}
+
+/** 宝具の選択：ふだんは1つ目。追い詰められた・決戦・明らかな格上なら最もランクの高い「奥の手」（主の命令でも、ふだんは1つ目） */
+export function pickNP(state, atk, def, ordered) {
+  const passive = String([].concat(atk.servant.npEffect?.常在 || [], atk.servant.npEffect?.使わない || []).join(',')).split(/[,、，]/).map((x) => x.trim()).filter(Boolean); // 常に効いている宝具・本人が使わない宝具（劉備の桃園結議）は「放たない」
+  let list = (atk.servant.noblePhantasms || []).filter((n) => n && n.name && !passive.some((x) => n.name.includes(x)));
+  const cornered = atk.sHp / atk.sMaxHp < SKILL_FX.trumpHp;
+  const decisive = (atk.id === state.playerId && def.id === state.duelTarget) || state.factions.filter((f) => f.alive && !f.hidden).length <= 2;
+  const outmatched = def.sc.power.value >= atk.sc.power.value * SKILL_FX.trumpPower; // 明らかな格上
+  // 一度きりの切り札（宝具効果.切り札）：転機で開くまで使えない。開いた後も、追い詰められた時・決戦・格上・主の命令の時だけ。一度放てば失われる
+  const card = one(atk.servant.npEffect?.切り札);
+  if (card) {
+    const cardNP = list.find((n) => n.name.includes(card));
+    const open = !!atk.turn?.trumpOpen && !atk.trumpUsed && !atk.servant._released;
+    list = list.filter((n) => !n.name.includes(card));
+    if (cardNP && open && (cornered || decisive || outmatched || ordered)) return { np: cardNP, trump: true, card: true };
+  }
+  // 追い詰められた時だけ使う宝具（宝具効果.追い詰められた時だけ。バーナム：興行師は宝具で殴りたがらない）
+  const reluct = one(atk.servant.npEffect?.追い詰められた時だけ);
+  if (reluct && !(cornered || decisive || ordered)) list = list.filter((n) => !n.name.includes(reluct));
+  if (!list.length) return { np: null, trump: false };
+  if (list.length === 1) return { np: list[0], trump: false };
+  const best = list.reduce((x, y) => ((y.value || 0) > (x.value || 0) ? y : x), list[0]);
+  if (best === list[0]) return { np: list[0], trump: false };
+  if (atk.awakened) return { np: best, trump: true }; // 覚醒中は真価を現す
+  return cornered || decisive || outmatched ? { np: best, trump: true } : { np: list[0], trump: false };
+}
+
+/** 続行系：霊基が尽きても踏みとどまる。踏みとどまったら true */
+export function endure(state, f, api) {
+  if (!f.alive || f.sHp > 0) return false;
+  const r = skillRank(f, 'endure');
+  const max = r >= 5 ? 2 : 1;
+  f.endured = f.endured || 0;
+  if (!r || f.endured >= max) return empireEndure(state, f, api);
+  f.endured++;
+  f.sHp = Math.max(1, Math.round(f.sMaxHp * SKILL_FX.endureHp));
+  const sk = f.servant.skills.find((k) => FAMILY.endure.test(k.name));
+  const own = f.servant.dialogueParts?.共通?.続行;
+  const line = own?.length ? `{{S:${f.id}}}：${state.rng.pick(own)}` : `{{S:${f.id}}}は倒れない。霊基が砕けかけてもなお、立ち上がった。`;
+  const fort = /不撓不屈/.test(sk?.name || ''); // 不撓不屈：耐久が一時的に上がる（次の時間帯まで受けるダメージ×0.9）
+  if (fort) f.fortUntil = state.phaseIndex + 1;
+  api.log(state, 'climax', line, `${sk?.name || '戦闘続行'}：霊基${f.sHp}で踏みとどまった（残り${max - f.endured}回）${fort ? `／耐久が上がる：次の時間帯まで受けるダメージ×${SKILL_FX.fortGuard}` : ''}`, { factions: [f.id], important: true });
+  return true;
+}
+/** 不撓不屈で踏みとどまった後の守り */
+export const fortGuard = (state, def) => ((def?.fortUntil ?? -1) >= state.phaseIndex ? SKILL_FX.fortGuard : 1);
+/** 帝国継承：自分は聖杯戦争で一度。同盟・共闘している陣営の英霊も、聖杯戦争で一度だけ踏みとどまる */
+export const EMPIRE = { selfHp: [0.15, 0.2], allyHp: [0.1, 0.15] }; // [ランクB以下, ランクA以上]
+function empireEndure(state, f, api) {
+  const r = skillRank(f, 'empire');
+  if (r && !f.empireSelf) {
+    f.empireSelf = true;
+    f.sHp = Math.max(1, Math.round(f.sMaxHp * EMPIRE.selfHp[r >= 5 ? 1 : 0]));
+    api.log(state, 'climax', `{{S:${f.id}}}は倒れない。――背に、共に駆けた者たちの声がある。託された帝国は砕けても、繋いだ志はまだここにある。`, `帝国継承：霊基${f.sHp}で踏みとどまった（聖杯戦争で一度）`, { factions: [f.id], important: true });
+    return true;
+  }
+  if (f.empireAid) return false;
+  const g = state.factions.find((x) => x !== f && x.alive && x.sHp > 0 && skillRank(x, 'empire') && ['同盟', '共闘'].includes(pactOf(state, x, f)?.type));
+  if (!g) return false;
+  f.empireAid = true;
+  f.sHp = Math.max(1, Math.round(f.sMaxHp * EMPIRE.allyHp[skillRank(g, 'empire') >= 5 ? 1 : 0]));
+  api.log(state, 'climax', `{{S:${f.id}}}が膝をつきかけた、その時。遠くで、盟を結んだ{{S:${g.id}}}の槍が鳴った。――まだ倒れるな、と。`, `帝国継承（${g.master.name}の英霊から）：霊基${f.sHp}で踏みとどまった（同盟・共闘の相手。聖杯戦争で一度）`, { factions: [f.id, g.id], important: true });
+  return true;
+}
+
+// =============================================================
+// 場を作る宝具（固有結界・結界宝具・対陣宝具）
+//   固有結界：その戦いの間だけ世界を塗り替える（使い手の攻撃×1.2）
+//   結界・対陣・陣地型：そのエリアにしばらく残り、使い手は有利（攻撃×1.1・被ダメ×0.9）。
+//     データの「宝具の場.追加タグ／除くタグ」で地形を変え、「宝具の場.誓約: 殺さない」で、その場では命を奪えない。
+// =============================================================
+export const FIELD = { marbleMul: 1.2, atkMul: 1.1, defMul: 0.9, slots: 4 };
+const one = (v) => (Array.isArray(v) ? v[0] : v) || '';
+const list = (v) => (Array.isArray(v) ? v : v ? [v] : []).flatMap((x) => String(x).split(/[,、，]/)).map((x) => x.trim()).filter(Boolean);
+export function fieldKind(np) {
+  const t = `${np.type} ${np.desc}`;
+  if (/固有結界/.test(t)) return 'marble';
+  if (/結界|対陣|陣地|劇場|領域|心象風景|観照圏|聖域|興行/.test(t)) return 'field'; // 興行（バーナムのサーカス）
+  return null;
+}
+const active = (state, a) => a.field && a.field.until >= state.phaseIndex && state.factions.find((f) => f.id === a.field.owner)?.alive;
+/** 宝具を使った時：場を作る */
+export function deployField(state, atk, area, np, used, api) {
+  const kind = fieldKind(np); if (!kind) return;
+  if (kind === 'marble') {
+    used[atk.id].boost *= FIELD.marbleMul;
+    api.log(state, 'climax', `――世界が塗り替わる。${area.name}は、${'{{S:' + atk.id + '}}'}の心象風景に呑み込まれた。（固有結界）`, `固有結界：この戦いの間、攻撃×${FIELD.marbleMul}`, { factions: [atk.id], important: true });
+    if (!list(atk.servant.npField?.追加タグ).length) return; // 地形を塗り替える固有結界（例：森を再誕させる）は、場としても残る
+  }
+  const F = atk.servant.npField || {};
+  if (F.宝具 && !list(F.宝具).some((x) => np.name.includes(x))) return; // 場を作る宝具を名前で指定している時
+  clearField(state, area);
+  const slots = Math.round((Number(one(F.日数)) || FIELD.slots / 4) * 4);
+  const add = list(F.追加タグ); const del = list(F.除くタグ);
+  const oath = list(F.誓約);
+  area.field = { owner: atk.id, name: one(F.名前) || np.name, until: state.phaseIndex + slots, oath, orig: [...area.tags] };
+  area.tags = [...new Set([...area.tags.filter((t) => !del.includes(t)), ...add])];
+  const notes = [add.length ? `地形+${add.join('・')}` : '', del.length ? `地形−${del.join('・')}` : '', oath.length ? `誓約：${oath.join('・')}` : ''].filter(Boolean);
+  api.log(state, 'climax', `『${area.field.name}』が${area.name}に展開された。この場所は、しばらく${'{{S:' + atk.id + '}}'}の支配下にある。`, `場の宝具：${slots}時間帯／使い手は攻撃×${FIELD.atkMul}・被ダメ×${FIELD.defMul}${notes.length ? `／${notes.join('／')}` : ''}`, { factions: [atk.id], important: true, area: area.id });
+}
+export function clearField(state, area) {
+  if (!area.field) return;
+  area.tags = area.field.orig; area.field = null;
+}
+/** 毎時間帯：期限切れ・使い手の脱落で場が消える */
+export function tickFields(state, api) {
+  for (const a of state.map.areas) {
+    if (!a.field || active(state, a)) continue;
+    const owner = state.factions.find((f) => f.id === a.field.owner);
+    if (owner?.id === state.playerId || state.factions.some((f) => f.id === state.playerId && f.location === a.id)) api.log(state, 'narr', `${a.name}を覆っていた『${a.field.name}』が、静かにほどけて消えた。`, '場の宝具の終わり（地形が元に戻った）', { factions: [state.playerId], area: a.id });
+    clearField(state, a);
+  }
+}
+/** 戦闘での補正（使い手の攻撃×／受けるダメージ×） */
+export function fieldAtk(state, area, f) { return active(state, area) && area.field.owner === f.id ? FIELD.atkMul : 1; }
+export function fieldDef(state, area, f, atk) { return active(state, area) && area.field.owner === f.id && !breaksWards(atk) ? FIELD.defMul : 1; }
+/** 誓約「殺さない」：その場では霊基も命も尽きない */
+export function oathNonlethal(state, area) { return active(state, area) && area.field.oath.some((o) => /殺さない|血を流さない|不殺/.test(o)); }
+export function applyOath(state, area, def, api) {
+  if (def.sHp > 0 || !oathNonlethal(state, area)) return false;
+  def.sHp = 1;
+  api.log(state, 'narr', `致命の一撃は、寸前で止まった。――『${area.field.name}』の誓約が、この場での死を許さない。`, '誓約：殺さない（霊基1で踏みとどまる）', { factions: [def.id, area.field.owner] });
+  return true;
+}
+
+// =============================================================
+// 英霊固有（固有: ...）の戦闘効果
+//   ガリア連合：同盟・共闘の相手や同行者がいるほど強くなる（1人につき攻撃+6%、最大3人）
+//   ネメッソス：敵の陣地・結界による守りを打ち消す
+// =============================================================
+const hasU = (f, name) => (f?.servant?.uniques || []).some((u) => u.includes(name));
+export function unionMul(state, f) {
+  if (!hasU(f, '連合')) return { mul: 1, n: 0 };
+  let n = state.factions.filter((o) => o !== f && o.alive && o.masterAlive && ['同盟', '共闘'].includes(pactOfLocal(state, f, o)?.type)).length;
+  if (f.companion && f.companion.injured <= 0) n++;
+  n = Math.min(3, n);
+  return { mul: 1 + n * 0.06, n };
+}
+export const breaksWards = (f) => hasU(f, 'ネメッソス') || hasU(f, '陣地破り');
+function pactOfLocal(state, a, b) {
+  const k = [a.id, b.id].sort().join('|');
+  const p = state.pacts?.[k] || Object.values(state.pacts || {}).find((x) => x.members.includes(a.id) && x.members.includes(b.id));
+  if (!p || p.until < state.phaseIndex) return null;
+  return p;
+}
