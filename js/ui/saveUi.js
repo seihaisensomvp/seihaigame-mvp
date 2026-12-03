@@ -5,7 +5,7 @@
 import { listSlots, saveTo, loadFrom, deleteSlot, reproCode, J } from './journal.js';
 import { askConfirm, notify } from './dialog.js';
 
-import { versionLabel, GAME_NAME, STAGE } from '../data/versions.js';
+import { versionLabel, GAME_NAME, STAGE, FEEDBACK_DEST } from '../data/versions.js';
 export const APP_VERSION = `${versionLabel()} ${STAGE}`;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -101,7 +101,7 @@ function refreshReport() { $('bugOut').textContent = reportText(); }
 function openBug() { $('saveModal').hidden = true; $('bugModal').hidden = false; $('bugMsg').textContent = ''; refreshReport(); $('bugText').focus(); }
 async function copyReport() {
   const t = reportText(); $('bugOut').textContent = t;
-  try { await navigator.clipboard.writeText(t); $('bugMsg').textContent = 'コピーしました。開発者に送ってください。'; }
+  try { await navigator.clipboard.writeText(t); $('bugMsg').textContent = `コピーしました。${FEEDBACK_DEST}に貼り付けてください。`; }
   catch {
     $('bugModal').querySelector('details').open = true;
     const r = document.createRange(); r.selectNodeContents($('bugOut')); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r);
@@ -113,7 +113,7 @@ function saveReport() {
   a.href = URL.createObjectURL(new Blob([reportText()], { type: 'text/plain;charset=utf-8' }));
   const d = new Date(); a.download = `bugreport_${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}_${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.txt`;
   document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  $('bugMsg').textContent = '.txt を保存しました。開発者に送ってください。';
+  $('bugMsg').textContent = `.txt を保存しました。${FEEDBACK_DEST}に貼り付けてください。`;
 }
 
 export function bindSaveUi(handlers) {

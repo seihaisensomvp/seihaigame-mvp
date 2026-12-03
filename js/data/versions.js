@@ -12,8 +12,16 @@ export const GAME_SUB = 'More Valiants, Please!';
 // ベータ版の始まりの版。これより前（Ver.0.1.0〜0.34.0）は「MVP段階」として、更新履歴では折り畳む
 export const BETA_FROM = '0.40.0';
 export const STAGE = 'ベータ版';
+// ★感想・不具合・サーヴァント投稿の送り先（2026-12-03 作者の決定：ファンサーバーの1つのチャンネルにまとめる）
+export const FEEDBACK_DEST = 'ファンサーバーの #聖杯戦争mvp';
 
 export const VERSIONS = [
+  {
+    ver: '0.41.1', date: '2026-12-03', title: '感想の行き先',
+    items: [
+      '感想・不具合の報告・サーヴァントの投稿の送り先を、ファンサーバーの #聖杯戦争mvp にまとめた。「感想をコピー」「報告文をコピー」を押したら、そのチャンネルに貼ってください',
+    ],
+  },
   {
     ver: '0.41.0', date: '2026-12-02', title: '三騎の呼び声',
     items: [

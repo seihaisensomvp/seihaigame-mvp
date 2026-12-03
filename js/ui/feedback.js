@@ -1,11 +1,11 @@
 // =============================================================
 // feedback.js — 感想を送る（ベータ版のフィードバック。2026-12-02 作者の決定）
 //   質問は6つ（全部任意）。遊んだ状況（版・シード・難易度・英霊・何日目まで・結果）は自動で入る。
-//   コピーして、送り先（FEEDBACK_DEST）に貼ってもらう。送り先が決まったら、ここだけ変える。
+//   コピーして、送り先（FEEDBACK_DEST）に貼ってもらう。送り先は versions.js の FEEDBACK_DEST。
 // =============================================================
 import { APP_VERSION } from './saveUi.js';
-import { GAME_NAME, STAGE } from '../data/versions.js';
-export const FEEDBACK_DEST = '開発者（Discord など）'; // ★送り先が決まったら変える（BETA_PLAN.md）
+import { GAME_NAME, STAGE, FEEDBACK_DEST } from '../data/versions.js';
+export { FEEDBACK_DEST };
 const $ = (id) => document.getElementById(id);
 let H = null;
 const Q = [['fbQ1s', 'fbQ1', '① 最初の一日で、何をすればいいか分かったか'], [null, 'fbQ2', '② 面白かった場面'], [null, 'fbQ3', '③ 分かりにくかった・イライラした所'], [null, 'fbQ4', '④ 強すぎ・弱すぎと感じた英霊や仕組み'], ['fbQ5s', 'fbQ5', '⑤ また遊びたいか'], ['fbQ6s', null, '⑥ 自分のサーヴァントを入れてみたいか']];
