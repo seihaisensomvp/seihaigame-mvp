@@ -294,7 +294,7 @@ export function createGame(data, opt = {}) {
   for (const f of factions) if (f.alive && f.masterAlive && f.id !== state.playerId) npcContractTalk(state, f, api);
   const me = factions.find((f) => f.id === state.playerId);
   if (me?.alive && me.masterAlive) queueDecision(state, { kind: 'summonTalk' });
-  if (me?.masterAlive) WY.wayIntro(state, api); // 主人公の流儀（P4）
+  if (me?.masterAlive && !(me.alive && me.masterAlive)) WY.wayIntro(state, api); // 主人公の流儀（P4）。英霊がいれば、召喚の問いかけに答えた後に出す（way.js afterChoice。2026-12-04）
   for (const f of factions) SIG.summonAdviceCheck(state, f, api); // 召喚進言（得意地形に陣地を）
   D.openingHooks(state, api); // 難易度・知名度・支持者・操作のヒント
   D.sheetOpening(state);

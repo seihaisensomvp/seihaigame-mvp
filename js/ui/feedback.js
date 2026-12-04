@@ -4,7 +4,7 @@
 //   コピーして、送り先（FEEDBACK_DEST）に貼ってもらう。送り先は versions.js の FEEDBACK_DEST。
 // =============================================================
 import { APP_VERSION } from './saveUi.js';
-import { GAME_NAME, STAGE, FEEDBACK_DEST } from '../data/versions.js';
+import { GAME_NAME, STAGE, FEEDBACK_DEST, POST_DEST } from '../data/versions.js';
 export { FEEDBACK_DEST };
 const $ = (id) => document.getElementById(id);
 let H = null;
@@ -38,7 +38,8 @@ async function copy() {
 }
 export function bindFeedback(handlers) {
   H = handlers;
-  for (const el of document.querySelectorAll('.fb-dest-text')) el.textContent = FEEDBACK_DEST; // 投稿のしかたの送り先
+  for (const el of document.querySelectorAll('.fb-dest-text')) el.textContent = FEEDBACK_DEST; // 感想・不具合の送り先
+  for (const el of document.querySelectorAll('.post-dest-text')) el.textContent = POST_DEST; // サーヴァントの投稿の送り先
   for (const id of ['btnFbOpen', 'btnFbAbout']) $(id)?.addEventListener('click', openFeedback);
   $('btnFbClose').addEventListener('click', () => { $('fbModal').hidden = true; });
   $('btnFbCopy').addEventListener('click', copy);

@@ -35,7 +35,13 @@ export function render(text, vars = {}) {
       const next = str[off + _.length] || '';
       if (/^[！？!?…]+$/.test(end) && /[ぁ-ゖ]/.test(next)) return def; // 「そう{end:だ}な」の語尾が「！」なら「そうだな」に
       if (/[ぁ-ゖ]/.test(next) && end !== def) return /^です/.test(end) ? 'です' : /^じゃ/.test(end) ? 'じゃ' : /^である/.test(end) ? 'である' : def; // 後ろに「な」「よ」が続く時は、語尾の芯だけ（「ですよな」「だなな」にしない）
-      return /^[！？!?]/.test(next) ? end.replace(/[！？!?]+$/, '') : end;
+      // 2026-12-04：語尾が「！」だけ・「ます」・助詞だけ（のう・ぞ など）の英霊でも、名詞のあとが崩れないように（「駄目！」→「駄目だ！」、「駄目ます」→「駄目です」）
+      let e = end;
+      if (def && /^[！？!?…]+$/.test(e)) e = def + e;
+      else if (/^ます/.test(e)) e = e.replace(/^ます/, 'です');
+      else if (def && /^のう/.test(e)) e = (def === 'だ' ? 'じゃ' : def) + e;
+      else if (def && /^(ぞ|ね|よ|な|わ)[！？!?]*$/.test(e)) e = def + e;
+      return /^[！？!?]/.test(next) ? e.replace(/[！？!?]+$/, '') : e;
     })
     .replace(/\{mend:([^}]*)\}/g, (_, def) => (vars.mend !== undefined ? vars.mend : def))
     .replace(/\{([A-Za-z0-9_.]+)\}/g, (m, key) => (vars[key] !== undefined ? vars[key] : m))

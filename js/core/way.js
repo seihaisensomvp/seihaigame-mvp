@@ -161,8 +161,11 @@ function react(state, f, key, A, fit, api) {
   const line = reactLine(state, f, sit);
   if (line) api.log(state, 'speech', `{{S:${f.id}}}：${line}`, '台詞ソース: 汎用(反応)', { factions: [f.id], react: `${axis}・${mood}` });
   else api.say(state, f, sit, {}, {}, { react: `${axis}・${mood}` }); // 固有の台詞・言葉を話さない英霊（仕草）は、ふつうの台詞の仕組みで
-  const list = fit > 0 ? REACT_REPLY.keep : fit < 0 ? REACT_REPLY.break : REACT_REPLY.none[mood];
-  if (list?.length) api.log(state, 'narr', fill(state.rng.pick(list), { Am: f.master.name }), fit ? `流儀「${wayOf(f.master)}」に${fit > 0 ? '沿う' : '背く'}` : '', { factions: [f.id] });
+  // 流儀に沿う・背く時は、2回に1回「流儀」の言葉を入れた文に（流儀だと分かるように。2026-12-04 ユーザーの決定）
+  let list = fit > 0 ? REACT_REPLY.keep : fit < 0 ? REACT_REPLY.break : REACT_REPLY.none[mood];
+  if (fit) { w.fitN = (w.fitN || 0) + 1; if (w.fitN % 2 === 1) list = [fit > 0 ? REACT_REPLY.keepWay : REACT_REPLY.breakWay]; }
+  const short = WAYS[wayOf(f.master)]?.short.replace(/（[^）]*）/g, '') || '';
+  if (list?.length) api.log(state, 'narr', fill(state.rng.pick(list), { Am: f.master.name, short }), fit ? `流儀「${wayOf(f.master)}」に${fit > 0 ? '沿う' : '背く'}` : '', { factions: [f.id] });
 }
 
 // ---------- 傾向で増える選択肢 ----------
@@ -243,7 +246,10 @@ function resolveTend(state, d, key, api) {
 // ---------- フックに登録 ----------
 CHOICE_HOOKS.extraOptions = extraOptions;
 CHOICE_HOOKS.rewriteChoice = resolveTend;
-CHOICE_HOOKS.afterChoice = (state, d, key, label, api) => recordAct(state, meOf(state), `ch:${d.kind}:${String(key).split(':')[0]}`, label, api);
+CHOICE_HOOKS.afterChoice = (state, d, key, label, api) => {
+  recordAct(state, meOf(state), `ch:${d.kind}:${String(key).split(':')[0]}`, label, api);
+  if (d.kind === 'summonTalk') wayIntro(state, api); // 自分の英霊との最初の言葉の直後に、流儀を紹介する（2026-12-04 ユーザーの決定）
+};
 DEC_HOOKS.afterDecision = (state, f, key, api) => recordAct(state, f, `dec:${key}`, key, api);
 
 /** ゲーム開始時：主人公の流儀を一度だけ地の文で紹介する */
@@ -251,7 +257,7 @@ export function wayIntro(state, api) {
   const me = meOf(state); if (!me || me.wayIntro) return;
   me.wayIntro = true;
   const k = wayOf(me.master); const W2 = WAYS[k];
-  api.log(state, 'narr', fill(WAY_TEXT.intro, { Am: me.master.name, short: W2.short, text: W2.text }), `流儀：${k}`, { factions: [me.id] });
+  api.log(state, 'narr', fill(WAY_TEXT.intro, { Am: me.master.name, short: W2.short, text: W2.text }), `流儀：${k}`, { factions: [me.id], important: true });
 }
 
 /** デバッグ表示用（P4-6） */
