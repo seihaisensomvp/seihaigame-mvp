@@ -329,11 +329,14 @@ export function factionMeet(state, area, a, b, api) {
   const eg = EG.endgameMeet(state, a, b, pactOf(state, a, b)?.type === '同盟', api);
   if (eg) return eg;
   revealAffiliations(state, area, a, b, api);
+  let saidParley = null; // 二騎が同じ汎用台詞を続けて言わないように（2026-12-03 不具合報告）
   for (const [f, o] of [[a, b], [b, a]]) {
     const rt = resolveRelation(f.servant, o.servant).type;
     const own = f.servant.dialogueParts?.[rt]?.交流 || f.servant.dialogueParts?.共通?.交流;
     const ownT = own?.length ? freshLine(state, `${f.id}:${f.servant.id}`, own, rng) : null;
-    const line = ownT ? { t: ownT } : pickTemplate(rng, SERVANT_PARLEY, { rel: rt });
+    const pool = SERVANT_PARLEY.filter((x) => x !== saidParley);
+    const line = ownT ? { t: ownT } : pickTemplate(rng, pool.length ? pool : SERVANT_PARLEY, { rel: rt });
+    if (!ownT) saidParley = line;
     if (line) api.log(state, 'talk', `${api.S(f)}：${render(line.t, { '1st': f.servant.tone.firstPerson, end: rng.pick(f.servant.tone.endings) })}`, '', { ...fx, speaker: 'servant' });
   }
 

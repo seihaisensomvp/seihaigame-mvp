@@ -9,7 +9,7 @@ import { ITEMS } from '../data/equipment.js';
 import { playerOf, visibleEnemies, decisionStatus } from './decisions.js';
 import { inferToneTags } from './dialogue.js';
 import { ambushOdds, willVs, tracked } from './drama.js';
-import { LEYLINE, ACTIVITY, MANA2 } from '../data/rules.js';
+import { LEYLINE, ACTIVITY, MANA2, REPAIR } from '../data/rules.js';
 const manaPerfOf = (f) => MANA2.perf.find((p) => (f.svManaMax ? f.svMana / f.svManaMax : 1) >= p.at)?.label || '';
 
 const S = (f) => `{{S:${f.id}}}`;
@@ -77,7 +77,7 @@ export function slotAdvice(state, api) {
   const days = manaDays(f);
   if (days < 1.5) out.push(['mana', `この調子だと、魔力は${days < 0.5 ? '半日' : '一日'}ほどしか持たない。方針を「温存」にするか、霊地を押さえろ`, 'sv']);
   for (const o of near.slice(0, 1)) {
-    const w = winOdds(f, o); const am = ambushOdds(state, f, o); const rt = retreatOdds(f);
+    const w = winOdds(f, o); const am = ambushOdds(state, f, o); const rt = retreatOdds(f) * (f.repair ? REPAIR.caughtFlee : 1); // 修復中は逃げにくい
     if (w >= 0.55) out.push(['fight', `${S(o)}が近くにいる。まともにぶつかって勝てる見込みは${wari(w)}。${am >= 0.5 ? `奇襲なら成功の見込み${pct(am)}だ` : '挑むなら今だ'}`, 'sv']);
     else out.push(['avoid', `${S(o)}が近い。正面から勝てる見込みは${wari(w)}しかない。出会っても退けば、逃げ切れる見込みは${pct(rt)}。今は避けろ`, 'sv']);
   }

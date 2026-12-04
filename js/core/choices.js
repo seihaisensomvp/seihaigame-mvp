@@ -171,7 +171,7 @@ function build(state, d, me) {
     case 'pactOffer': {
       const a = fById(state, d.from); const t = d.target && fById(state, d.target);
       if (!a?.alive || !me?.alive || pactOf(state, a, me)) return null;
-      return { title: `${a.master.name}からの${d.type}の申し出`, text: `${a.master.name}（${a.servant.class}）が${d.type}を申し出てきた。${d.type === '共闘' && t ? `標的は${t.servant.class}。` : ''}期限は${PACT.turns[d.type]}ターン。`, options: [{ key: 'accept', label: '受ける', desc: '協定中は互いに戦わない' }, { key: 'refuse', label: '断る', desc: '友好度が少し下がる' }] };
+      return { title: `${a.master.name}からの${d.type}の申し出`, text: `${a.master.name}（${a.servant.class}）が${d.type}を申し出てきた。${d.type === '共闘' && t ? `標的は${t.servant.class}。` : ''}期限は${PACT.turns[d.type]}日。`, options: [{ key: 'accept', label: '受ける', desc: '協定中は互いに戦わない' }, { key: 'refuse', label: '断る', desc: '友好度が少し下がる' }] };
     }
     case 'recontractChance': {
       const sv = fById(state, d.target);

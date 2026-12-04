@@ -134,9 +134,18 @@ export function diplomacyPhase(state, api, input = {}) {
     if (b?.id === state.playerId) [a, b] = [b, a]; // 「自分」側を主人公に
     if ((!a.alive && !a.masterAlive) || (!b.alive && !b.masterAlive) || (!a.alive && !b.alive)) { delete state.pacts[k]; continue; } // 英霊を失っても、マスターが生きていれば協定は残る（同行者になれる）
     if (!pactOf(state, a, b)) {
-      if (p.type === '同盟' && frelGet(state, a, b) >= 40 && (p.bound || (thinkingOf(a.master).betray < 0.5 && thinkingOf(b.master).betray < 0.5))) { // 固い同盟（吊るされた男）は思考回路によらず更新
+      const canRenew = p.type === '同盟' && frelGet(state, a, b) >= 40 && (p.bound || (thinkingOf(a.master).betray < 0.5 && thinkingOf(b.master).betray < 0.5)); // 固い同盟（吊るされた男）は思考回路によらず更新
+      // 主人公の同盟は、黙って更新しない（2026-12-03 ユーザーの決定：同盟相手が分かりづらいので、期限のたびに聞く）。
+      // 「都度選ぶ」なら決断で聞き、「断る」なら更新しない。返事を待つ間は、協定を1時間帯だけ延ばしておく
+      const mine = a.id === state.playerId && a.masterAlive;
+      if (canRenew && mine && !p.asked && input.playerDiplomacy === '都度選ぶ') {
+        p.asked = true; p.until = state.phaseIndex + 1;
+        api.queueDecision(state, { kind: 'pactRenew', with: b.id });
+        continue;
+      }
+      if (canRenew && !(mine && input.playerDiplomacy === '断る')) {
         createPact(state, a, b, '同盟', PACT.turns.同盟);
-        api.emit(state, DIPLO.renew, {}, varsFor(api, state, a, b), 'diplo', '同盟の更新', { factions: [a.id, b.id] });
+        api.emit(state, DIPLO.renew, {}, varsFor(api, state, a, b), 'diplo', `同盟の更新${mine ? `（設定「${input.playerDiplomacy || '自動'}」なので自動で更新）` : ''}`, { factions: [a.id, b.id], ...(mine ? { important: true, pact: '同盟' } : {}) });
         continue;
       }
       api.emit(state, DIPLO.expire[p.type], {}, varsFor(api, state, a, b), 'diplo', `${p.type}の終了`, { factions: [a.id, b.id] });

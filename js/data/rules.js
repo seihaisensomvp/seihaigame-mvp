@@ -944,3 +944,21 @@ export const LIVE = {
   charm: { base: 0.08, perPop: 0.004, melee: 0.15, max: 0.6, rival: 0.3, near: { mini: 0.4, theater: 0.8 },
     frel: 8, allyPop: 60 },  // 友好度+frel。主人公の英霊なら、相手から休戦（人気度 allyPop 以上なら同盟）の申し出。NPCどうしは休戦
 };
+
+// 霊基の修復に専念する（2026-12-04 ユーザーの決定。DESIGN.md 123節）
+export const REPAIR = {
+  heal: 15,          // 1時間帯の回復（ふだんは+2、防衛・温存・睡眠は+6）
+  cost: 4,           // 英霊の蓄えの消費（1時間帯。ふだんは1.5）
+  workshopMul: 1.5,  // 拠点に陣地がある
+  leyMul: 1.3,       // 霊地の上（陣地と重ならない。大きい方）
+  maxDays: 2,        // 最長
+  encounter: -0.1,   // 身を潜めて治す：ぶつかりにくい
+  caughtFlee: 0.5,   // 見つかった時：逃げる成功率×
+  caughtDef: 0.85,   // 見つかった時：最初の一合の守り×
+  npc: { hpBelow: 0.4, chance: 0.6, manaTimes: 3 }, // 敵の陣営：霊基が4割を切り、近くに敵がいない時に使う
+};
+// すれ違い（2026-12-04 ユーザーの決定。DESIGN.md 124節）：同じ道を逆向きに通った2陣営は、道の途中で鉢合わせることがある
+export const CROSSING = {
+  base: 0.5,  // 道の種類の reinforce（大通り1.3・橋1.1・山道0.6・海路0.3）に掛ける。鉢合わせたあと、いつもの遭遇の判定（出会いやすさ）をする＝ふつうの半分
+  max: 0.9,
+};

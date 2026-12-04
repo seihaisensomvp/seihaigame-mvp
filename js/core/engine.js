@@ -72,6 +72,9 @@ import * as PR from './pressure.js';
 import * as VW from './vow.js';
 import * as WI from './wish.js';
 import * as TN from './turn.js';
+import * as RP from './repair.js'; // 霊基の修復に専念する（DESIGN.md 123節）
+import { CROSSING } from '../data/rules.js';
+import { CROSSING_TEXT } from '../data/repair.js';
 import { FAMILIAR as FAMILIAR_RULES } from '../data/drama.js';
 const FAMILIAR_BOOST = FAMILIAR_RULES.policyBoost;
 
@@ -860,7 +863,8 @@ function manaPhase(state, f) {
   }
   // 霊基の自然回復（魔力を使う。防衛・温存・睡眠は多め）
   const heal = ['防衛', '温存', '陣地構築'].includes(f.policy) || f.activity === '睡眠' ? 6 : 2;
-  if (f.sHp < f.sMaxHp && f.svMana > 4) { f.sHp = Math.min(f.sMaxHp, f.sHp + heal); f.svMana = r2(f.svMana - 1.5); }
+  const rep = RP.repairTick(state, f, api); // 霊基の修復に専念している時は、こちらで回復する
+  if (rep === null && f.sHp < f.sMaxHp && f.svMana > 4) { f.sHp = Math.min(f.sMaxHp, f.sHp + heal); f.svMana = r2(f.svMana - 1.5); }
   // 蓄えが赤字：閾値を超えるとマスターから生命を吸い上げる。限界を超えると英霊の霊基も崩れる
   if (f.svMana < MANA2.drainAt) {
     const dmg = Math.max(1, Math.ceil(-f.svMana / MANA2.drainPer));
@@ -943,8 +947,10 @@ function prepPhase(state, input) {
   log(state, 'system', '各陣営の方針が定まった。', alive.map((f) => `${f.servant.class}:${f.activity === '戦争' ? f.policy : f.activity}(${f.policySource})`).join(' / '));
 
   // 2) 移動（眠っている・日常生活中の陣営は動かない）
+  RP.npcRepair(state, api); // 敵の陣営：弱っていて、近くに敵がいなければ修復に入る
   for (const f of rng.shuffle(alive)) {
-    f._drawnTo = null;
+    f._drawnTo = null; f._step = null;
+    if (f.repair) continue; // 霊基の修復中は、その場から動けない
     if (f.masterAlive && f.activity !== '戦争' && !f.split) continue; // 別行動中の英霊は、マスターが眠っていても動ける
     if (f.svBusySlot === state.phaseIndex) continue; // 英霊が道具作り・鍛冶の最中
     if (INF.isInfiltrating(f)) continue; // 潜入中の英霊は、潜入先と一緒に動く（infilSync）
@@ -952,6 +958,7 @@ function prepPhase(state, input) {
     const area = map.byId[dest];
     const from = f.location;
     if (dest !== f.location) {
+      f._step = { from, to: dest }; // すれ違いの判定（最初の1区画）
       f.location = dest; if (!f.visited.includes(dest)) f.visited.push(dest);
       // ライダー：もう1区画進める
       if (CA.riderExtraStep(state, f)) { const d2 = chooseDestination(state, f); if (d2 !== f.location) { f.location = d2; if (!f.visited.includes(d2)) f.visited.push(d2); if (f.id === state.playerId) log(state, 'narr', `${S(f)}の駆ける足は止まらない。さらに${map.byId[d2].name}まで。`, 'ライダー：2区画移動', { factions: [f.id] }); } }
@@ -973,6 +980,7 @@ function prepPhase(state, input) {
     }
   }
 
+  crossingPhase(state); // すれ違い：同じ道を逆向きに通った2陣営は、道の途中で鉢合わせることがある（DESIGN.md 124節）
   if (state._recallMove != null) { const pf = state.factions.find((x) => x.id === state.playerId); if (pf && !pf.split) RM.recallOnMove(state, pf, state._recallMove, api); state._recallMove = null; }
   INF.infilSync(state, api); // 潜入中の英霊の居場所を、潜入先に合わせる
   // 2.2) 英霊を失ったマスターは、はぐれサーヴァントを探して動く。出会えば再契約
@@ -1023,20 +1031,27 @@ function statusLog(state, me, SL) {
   const sleepy = fat >= ACTIVITY.penalty[0].at ? '（限界！ 眠らないと倒れる）' : fat >= ACTIVITY.penalty[1].at ? '（寝不足。決断「眠る」を考えよう）' : fat >= ACTIVITY.penalty[1].at - 15 ? `（あと${ACTIVITY.penalty[1].at - fat}で寝不足）` : '';
   parts.push(`魔力 ${Math.round(me.mana)}/${me.manaMax}`, `生命 ${me.mHp}/${me.mMaxHp}`, `眠気 ${fat}${sleepy}`);
   if (me.alive && me.will !== undefined) parts.push(`戦意 ${D.willTier(me.will)}`);
+  if (me.repair) parts.push(`修復中（霊基+${RP.healOf(state, me)}／時間帯・動けない）`);
   parts.push(`令呪 ${me.seals}画`);
   parts.push(`所持金 ${Math.round(me.money || 0).toLocaleString('ja-JP')}円`);
   if (me.masterAlive && me.mana < me.manaMax * 0.3) parts.push('魔力が少ない：霊地か拠点で「眠る」と大きく回復（令呪1画でも3割戻る）');
   // 居場所が分かっている敵（同じ場所・隣・情報網や使い魔で追跡中）
-  const seen = state.factions.filter((o) => o !== me && o.alive && !o.hidden).map((o) => {
+  const seenAll = state.factions.filter((o) => o !== me && o.alive && !o.hidden).map((o) => {
     const here = o.location === me.location; const adj = area.neighbors.includes(o.location);
     if (!here && !adj && !D.tracked(state, me.id, o.id) && !state.disclosed[me.id]?.[o.id]) return null;
-    return `${S(o)}（${here ? 'ここ' : `${adj ? '隣の' : ''}${state.map.byId[o.location].name}`}）`;
+    return { o, t: `${S(o)}（${here ? 'ここ' : `${adj ? '隣の' : ''}${state.map.byId[o.location].name}`}）` };
   }).filter(Boolean);
+  const seen = seenAll.filter((x) => !pactOf(state, me, x.o)).map((x) => x.t); // 協定中の相手は「敵の気配」に入れない
+  // 協定（同盟・休戦・共闘）は、いつも見えるように（2026-12-03 ユーザーの決定：同盟相手が分かりづらい）
+  const pacts = state.factions.filter((o) => o !== me && o.alive && pactOf(state, me, o)).map((o) => {
+    const p = pactOf(state, me, o); const days = Math.max(1, Math.ceil((p.until - state.phaseIndex + 1) / PPD));
+    return `${o.master.name}と${p.type}（残り${days}日）`;
+  });
   const dest = state.playerDest && state.playerDest !== me.location ? `・移動先 ${state.map.byId[state.playerDest].name}` : '';
   const next = slotOf(state);
   // 前回から大きく変わっていなければ短く（全文は1日の終わりと、変化があった時だけ）
   const near = state.factions.filter((o) => o !== me && o.alive && !o.hidden && (o.location === me.location || area.neighbors.includes(o.location))).map((o) => o.id).join();
-  const sig = { loc: me.location, seals: me.seals, near, sleepy: !!sleepy, dest, alive: me.alive, low: me.mana < me.manaMax * 0.3 || me.mHp < me.mMaxHp * 0.5 };
+  const sig = { loc: me.location, seals: me.seals, near, pacts: pacts.map((x) => x.split('（')[0]).join(), sleepy: !!sleepy, dest, alive: me.alive, low: me.mana < me.manaMax * 0.3 || me.mHp < me.mMaxHp * 0.5 };
   const prev = me._statusSig;
   me._statusSig = sig;
   const same = prev && !sleepy && SL.key !== '夜' && Object.keys(sig).every((k) => prev[k] === sig[k]);
@@ -1044,7 +1059,7 @@ function statusLog(state, me, SL) {
     const nums = [me.alive ? `霊基${Math.round(me.sHp)}` : '', `魔力${Math.round(me.mana)}`, `生命${me.mHp}`, `眠気${fat}`].filter(Boolean).join('・');
     log(state, 'status', `【${SL.label}を終えて】${area.name}｜${nums}｜次は${next.label}`, '', { factions: [me.id], brief: true }); return;
   }
-  log(state, 'status', `【${SL.label}を終えて】${me.master.name}：${area.name}${dest}｜${parts.join('・')}${seen.length ? `｜敵の気配：${seen.join('、')}` : ''}｜次は${next.label}`, '', { factions: [me.id] });
+  log(state, 'status', `【${SL.label}を終えて】${me.master.name}：${area.name}${dest}｜${parts.join('・')}${seen.length ? `｜敵の気配：${seen.join('、')}` : ''}${pacts.length ? `｜協定：${pacts.join('、')}` : ''}｜次は${next.label}`, '', { factions: [me.id] });
 }
 
 /** 主人公が敵と同じ場所に居合わせたら、遭遇時の選択を出す（true＝選択待ちで止める） */
@@ -1059,6 +1074,30 @@ function offerEncounterChoice(state, input) {
   return !!state.pendingDecision;
 }
 
+/** すれ違い：同じ道を逆向きに通った2陣営が、道の途中で鉢合わせる。鉢合わせたら同じ場所に置き、あとはいつもの遭遇の判定 */
+function crossingPhase(state) {
+  const { rng, map } = state;
+  const movers = state.factions.filter((f) => f.alive && f._step && !f.hidden && !INF.isInfiltrating(f));
+  for (let i = 0; i < movers.length; i++) for (let j = i + 1; j < movers.length; j++) {
+    const x = movers[i]; const y = movers[j];
+    if (!x._step || !y._step || x._step.from !== y._step.to || x._step.to !== y._step.from) continue;
+    const edge = map.edgeInfo ? map.edgeInfo(x._step.from, x._step.to) : { reinforce: 1 };
+    const etype = map.edgeType ? map.edgeType(x._step.from, x._step.to) : '道';
+    const p = r2(Math.min(CROSSING.max, CROSSING.base * (edge.reinforce ?? 1)));
+    const hit = rng.chance(p);
+    const stay = x.id === state.playerId ? x : y.id === state.playerId ? y : rng.pick([x, y]); const other = stay === x ? y : x;
+    x._step = null; y._step = null;
+    if (!hit) continue;
+    other.location = stay.location; if (!other.visited.includes(stay.location)) other.visited.push(stay.location);
+    const area = map.byId[stay.location];
+    const P = state.playerId;
+    if (stay.id === P || other.id === P) {
+      const me = stay.id === P ? stay : other; const o = me === stay ? other : stay;
+      log(state, 'narr', render(CROSSING_TEXT.me, { to: area.name, Bm: o.master.name }), `すれ違い（${etype}・${p}）→ ${area.name}で遭遇の判定`, { factions: [me.id, o.id], area: area.id, important: true });
+    } else log(state, 'system', `${S(x)}の陣営と${S(y)}の陣営が、道の途中で鉢合わせた`, `すれ違い（${etype}・${p}）→ ${area.name}`, { factions: [x.id, y.id], area: area.id, flavor: true });
+  }
+}
+
 /** 後半：遭遇と戦闘 → 消滅・監督役・勝敗 → 会話 → 次の時間帯へ */
 function resolvePhase(state, input) {
   const { rng, map } = state;
@@ -1071,7 +1110,7 @@ function resolvePhase(state, input) {
   if (ord?.mode === 'avoid' && me?.alive) {
     const foes = state.factions.filter((f) => f !== me && f.alive && !f.hidden && f.location === me.location);
     const maxSpd = Math.max(0, ...foes.map((f) => f.sc.combat.spd));
-    const p = r2(Math.max(0.1, Math.min(0.95, ENCOUNTER_CHOICE.avoidBase + me.sc.combat.spd * ENCOUNTER_CHOICE.avoidPerSpd + maxSpd * ENCOUNTER_CHOICE.avoidPerEnemySpd + (state.climate.retreat || 0) + WY.waySlip(state, me))));
+    const p = r2(Math.max(0.1, Math.min(0.95, ENCOUNTER_CHOICE.avoidBase + me.sc.combat.spd * ENCOUNTER_CHOICE.avoidPerSpd + maxSpd * ENCOUNTER_CHOICE.avoidPerEnemySpd + (state.climate.retreat || 0) + WY.waySlip(state, me)) * RP.fleeMul(state, me)));
     if (rng.chance(p)) { retreat(state, me); log(state, 'narr', `${me.master.name}は敵との接触を避け、${map.byId[me.location].name}へと身を隠した。`, `回避成功（${p}）`, { factions: [me.id] }); }
     else {
       const chaser = foes.sort((x, y) => y.sc.combat.spd - x.sc.combat.spd)[0];
@@ -1292,6 +1331,7 @@ function encounterChance(state, area, a, b) {
   if ([a, b].some((f) => f.id === state.playerId) && (state.avoidTargets || []).some((id) => id === a.id || id === b.id)) v += DECISION.avoidEncounter; // 主人公が避けると決めた相手
   if (state.overseer?.bounty && [a.id, b.id].includes(state.overseer.bounty.target)) v += 0.1;
   v += D.willEncounter(state, a, b); // 戦意・因縁
+  v += RP.encMod(a) + RP.encMod(b); // 霊基の修復中は身を潜めている
   if ([a, b].some(sankoRei) && state.factions.filter((f) => f.alive).length > 3) v *= 0.85; // 三顧の礼（劉備）：敵対されにくい（ぶつかりにくい）。残り3陣営以下では効かない（作者の決定） // 討伐令の標的は狙われやすい
   v += Math.min(ENCOUNTER_ESCALATION.max, Math.max(0, state.turn - ENCOUNTER_ESCALATION.from) * ENCOUNTER_ESCALATION.perDay); // 日が進むほど、ぶつかりやすくなる（膠着の防止）
   if (state.factions.filter((f) => f.alive).length <= 2) v = Math.max(v, 0.85); // 最後の二騎は必ずと言っていいほどぶつかる
@@ -1310,6 +1350,7 @@ function unitOf(f) {
 function resolveBattle(state, area, a, b, enc) { state._battling = true; try { return resolveBattleCore(state, area, a, b, enc); } finally { state._battling = false; } }
 function resolveBattleCore(state, area, a, b, enc) {
   const { rng } = state;
+  RP.repairCaught(state, a, b, api); RP.repairCaught(state, b, a, api); // 修復の最中を見つかった
   a.record.battles++; b.record.battles++;
   const relA = resolveRelation(a.servant, b.servant);
   const relB = resolveRelation(b.servant, a.servant);
@@ -1427,7 +1468,7 @@ function resolveBattleCore(state, area, a, b, enc) {
         const msr = (f.masterAlive ? (MSH.perkLv(f.master, '生存術') * 0.06 + MSH.perkLv(f.master, '騎乗') * 0.04) / 3 + EQ.gearFx(f, 'retreat') : 0) // パーク・装備
           + ((f.smokeReady ?? -1) >= state.phaseIndex ? 0.25 : 0) + ((f.rideUntil ?? -1) >= state.phaseIndex ? 0.1 : 0); // 発煙弾・騎乗
         const eg = EG.retreatPenalty(state, f, foe, relOf(f).type); // 終盤・決戦は退きにくい
-        const p = r2(msr + (D.tacticOf(state, f).retreat || 0) + 0.35 + f.sc.combat.spd * 0.06 + (POLICIES[f.policy].retreatBonus || 0) + (relOf(f).type === '同郷' ? 0.1 : 0) - (relOf(f).type === '宿敵' ? 0.15 : 0) + FREL_COMBAT.retreatBonus[ft] + (state.climate.retreat || 0) + classMod(f, 'retreat', 0) - eg.v + SF.skillRank(f, 'reset') * 0.04 + (f.masterAlive ? MY.retreatBonus(f.master) : 0) + SIG.dangerSense(f, foe) + SIG.forestRetreat(state, f)); // 仕切り直し・マスターの神秘（未来視・風など）・窮地の智啓
+        const p = r2(msr + (D.tacticOf(state, f).retreat || 0) + 0.35 + f.sc.combat.spd * 0.06 + (POLICIES[f.policy].retreatBonus || 0) + (relOf(f).type === '同郷' ? 0.1 : 0) - (relOf(f).type === '宿敵' ? 0.15 : 0) + FREL_COMBAT.retreatBonus[ft] + (state.climate.retreat || 0) + classMod(f, 'retreat', 0) - eg.v + SF.skillRank(f, 'reset') * 0.04 + (f.masterAlive ? MY.retreatBonus(f.master) : 0) + SIG.dangerSense(f, foe) + SIG.forestRetreat(state, f)) * RP.fleeMul(state, f); // 修復の最中を見つかった（×0.5）・仕切り直し・マスターの神秘（未来視・風など）・窮地の智啓
         if (rng.chance(p)) {
           narrate(state, 'retreat', ctxOf(state, area), varsOf(state, f, foe, area), `撤退判定 ${p} 成功（敏捷${f.sc.combat.spd}${eg.v ? `・${eg.why.join('・')}で−${eg.v}` : ''}）`, { factions: [f.id] });
           retreat(state, f); D.pursuit(state, area, f, foe, api); ended = true; break;
@@ -1581,7 +1622,7 @@ function servantAction(state, area, atk, def, used, rel, isAmbush) {
     }
   }
   const v = r2(rng.range(...COMBAT.dmgVariance));
-  const defMul = (POLICIES[def.policy].defMul || 1) * classMod(def, 'def') * (def.workshop && def.location === def.home && !SF.breaksWards(atk) ? DECISION_RULES.workshopDef * classMod(def, 'homeDef') : 1); // 陣地・クラス（陣地破りの英霊には効かない）
+  const defMul = RP.firstHitDef(state, def) * (POLICIES[def.policy].defMul || 1) * classMod(def, 'def') * (def.workshop && def.location === def.home && !SF.breaksWards(atk) ? DECISION_RULES.workshopDef * classMod(def, 'homeDef') : 1); // 陣地・クラス（陣地破りの英霊には効かない）
   const amb = isAmbush ? 1.3 : 1;
   // スキルの系統（魔力放出は本気の時だけ・カリスマ・直感／心眼）
   const av = SF.attackValue(state, atk, def, used);
@@ -1757,6 +1798,7 @@ function recontract(state, L, sv, compat, p) {
 function wantsToJoin(state, x, a, b) {
   if (!x.alive || x.sHp <= 0) return false;
   if (pactOf(state, x, a) && pactOf(state, x, b)) return false; // 両方と協定中なら手を出さない
+  if ([a, b].some((t) => pactOf(state, x, t)?.type === '同盟')) return false; // 同盟相手の戦いに、第三陣営として横槍は入れない（2026-12-03 不具合報告：同盟の英霊が「漁夫の利」と乱入し、主人公の一騎打ちを潰した）
   let p = MELEE.joinBase + (MELEE.joinPersonality[x.master.personality] ?? 0) + (MELEE.joinPolicy[x.policy] ?? 0);
   if (x.sHp / x.sMaxHp < 0.4) p += MELEE.joinLowHp;
   if ([a, b].some((t) => resolveRelation(x.servant, t.servant).type === '宿敵')) p += MELEE.joinRival;
@@ -1827,7 +1869,7 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
   const { rng } = state;
   const [a, b] = parts;
   const everyone = [...parts, ...arrivals];
-  everyone.forEach((f) => { f.record.battles++; });
+  everyone.forEach((f) => { f.record.battles++; RP.repairCaught(state, f, everyone.find((o) => o !== f && !pactOf(state, f, o)), api); });
   const fxAll = { factions: everyone.map((f) => f.id), area: area.id };
 
   // 最初の二騎の遭遇
@@ -1847,11 +1889,12 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
   const present = new Set([a.id, b.id]);
   const intro = (x, mode) => {
     const others = everyone.filter((o) => present.has(o.id) && o !== x);
-    const t = rng.pick(others);
+    const foes = others.filter((o) => !pactOf(state, x, o)); // 口上・横槍は、協定中の相手には向けない
+    const t = rng.pick(foes.length ? foes : others);
     const rel = resolveRelation(x.servant, t.servant).type;
     narrate(state, mode, ctxOf(state, area, { cls: x.servant.class }), { ...varsOf(state, x, others[0], area), C: others[1] ? S(others[1]) : '' }, mode === 'arrive' ? '隣のエリアから途中参戦' : '乱入', fxAll);
     say(state, x, '乱入', ctxOf(state, area, { rel }), { target: t.servant.class }, fxAll);
-    const reactor = rng.pick(others);
+    const reactor = rng.pick(foes.length ? foes : others);
     say(state, reactor, '横槍', ctxOf(state, area, relCtx(resolveRelation(reactor.servant, x.servant))), { target: x.servant.class }, fxAll);
     for (const o of others) { intelEvent(state, x, o, 'contact', { inPerson: true }); intelEvent(state, o, x, 'contact', { inPerson: true }); }
     present.add(x.id);
@@ -1923,7 +1966,7 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
     area.traces.push({ fid: f.id, life: traceLife(state), strength: used[f.id].np ? 1.5 : 1, turn: state.turn });
   }
   for (const o of everyone) for (const t of everyone) if (o !== t && t.alive && present.has(o.id) && present.has(t.id)) intelEvent(state, o, t, 'battle', { amount: 0.8, inPerson: true });
-  narrate(state, 'meleeEnd', ctxOf(state, area), varsOf(state, a, b, area), `残霊基 ${everyone.map((f) => `${f.servant.class}${f.alive ? Math.round(f.sHp) : '×'}`).join(' ')}`, fxAll);
+  if (!staged) narrate(state, 'meleeEnd', ctxOf(state, area), varsOf(state, a, b, area), `残霊基 ${everyone.map((f) => `${f.servant.class}${f.alive ? Math.round(f.sHp) : '×'}`).join(' ')}`, fxAll);
   SN.battleWatch(state, area, everyone, api); // 見張り中の主人公：乱戦を目撃（横槍は一騎打ちだけ）
   for (const f of everyone) if (SIG.awakenFade(state, f, api)) { releaseLeylines(state, f); becomeLone(state, f); } // 覚醒の代償
 }

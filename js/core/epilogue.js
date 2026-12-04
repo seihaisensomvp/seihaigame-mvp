@@ -4,7 +4,9 @@
 //   ・聖杯の選択のあと、英霊が残っていれば：契約を続けて現界させる／座に還す（受肉は聖杯の選択で）
 // =============================================================
 import { registerChoice, queueDecision, activateDecision } from './choices.js';
-import { pactOf, pairKey } from './bond.js';
+import { pactOf, pairKey, createPact, frelGet } from './bond.js';
+import { PACT, PPD } from '../data/rules.js';
+import { DIPLO } from '../data/talk.js';
 
 const meOf = (s) => s.factions.find((f) => f.id === s.playerId);
 const S = (f) => `{{S:${f.id}}}`;
@@ -64,5 +66,31 @@ registerChoice('servantEpilogue', {
     const me = meOf(state);
     state.svEpilogue = key;
     api.log(state, 'ending', key === 'keep' ? `${me.master.name}は令呪の痕をそっと撫でた。「――もう少しだけ、ここにいてくれ」。${S(me)}は、困ったように笑ってうなずいた。` : `朝日の中で、${S(me)}の輪郭がほどけていく。「よい戦いだった、マスター」――最後の言葉は、風に紛れて消えた。`, key === 'keep' ? '英霊の現界を続ける' : '英霊を座に還した', { factions: [me.id] });
+  },
+});
+
+/** 主人公の同盟の期限：続けるか、終えるか（diplomacy.js が積む。2026-12-03 ユーザーの決定：同盟相手が分かりづらいので、黙って更新しない） */
+registerChoice('pactRenew', {
+  build: (state, d, me) => {
+    const b = state.factions.find((f) => f.id === d.with);
+    const p = b && me && state.pacts[pairKey(me.id, b.id)];
+    if (!p || p.type !== '同盟' || !b.alive || !b.masterAlive || !me.masterAlive) return null;
+    return { title: `${b.master.name}との同盟の期限`, text: `${b.master.name}（${b.servant.class}）との同盟が期限を迎えた。同盟の相手とは戦わず、情報を分け合う。友好度は${Math.round(frelGet(state, me, b))}。――この同盟を、どうする？`, options: [
+      { key: 'renew', label: '同盟を続ける', desc: `さらに${PACT.turns.同盟}日。そのあいだ、この陣営とは戦わない` },
+      { key: 'end', label: '同盟を終える', desc: '次に会う時は敵同士。この陣営と戦えるようになる（期限での終わりなので、裏切りにはならない）' }] };
+  },
+  resolve: (state, d, key, api) => {
+    const me = meOf(state); const b = state.factions.find((f) => f.id === d.with);
+    const k = pairKey(me.id, b.id);
+    if (!state.pacts[k]) return;
+    const v = api.varsOf(state, me, b, state.map.byId[me.location]);
+    if (key === 'renew') {
+      createPact(state, me, b, '同盟', PACT.turns.同盟);
+      api.emit(state, DIPLO.renew, {}, v, 'diplo', `同盟を更新（主人公の決断・${PACT.turns.同盟}日）`, { factions: [me.id, b.id], pact: '同盟' });
+      return;
+    }
+    delete state.pacts[k];
+    state.pactCooldown[k] = state.phaseIndex + PACT.cooldownPhases;
+    api.emit(state, DIPLO.expire.同盟, {}, v, 'diplo', `同盟を終えた（主人公の決断・${Math.round(PACT.cooldownPhases / PPD)}日は申し出なし）`, { factions: [me.id, b.id], important: true });
   },
 });

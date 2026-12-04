@@ -309,7 +309,7 @@ function relationBlock(state, f, opt) {
   const tier = factionTier(v);
   const p = activePact(state, state.playerId, f.id);
   const im = p?.type === '同盟' ? intimacyMul(state, f, state.factions.find((x) => x.id === state.playerId)) : null;
-  const pactTag = p ? `<span class="tag good">${esc(p.type)}中${p.type === '共闘' ? `（標的：${esc(state.factions.find((x) => x.id === p.target)?.servant.class || '')}）` : ''}・残り${Math.max(1, Math.ceil((p.until - (state.phaseIndex ?? 0) + 1) / 2))}ターン${im ? `・裏切りやすさ×${im.mul}` : ''}</span>` : '';
+  const pactTag = p ? `<span class="tag good">${esc(p.type)}中${p.type === '共闘' ? `（標的：${esc(state.factions.find((x) => x.id === p.target)?.servant.class || '')}）` : ''}・残り${Math.max(1, Math.ceil((p.until - (state.phaseIndex ?? 0) + 1) / PPD_V))}日${im ? `・裏切りやすさ×${im.mul}` : ''}</span>` : '';
   const disclosed = state.disclosed?.[state.playerId]?.[f.id];
   const home = disclosed ? state.map.byId[f.home]?.name : null;
   const affil = state.affilKnown?.[state.playerId]?.[f.id] || opt.spoiler ? f.master.affiliation : null;

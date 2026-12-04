@@ -9,6 +9,7 @@
 // =============================================================
 import { registerDecision, playerOf, hasSkill, visibleEnemies, labelOf } from './decisions.js';
 import { PPD } from '../data/rules.js';
+import { pactOf } from './bond.js';
 import { shortestPath } from './mapgen.js';
 import { inferToneTags, pickTemplate, render } from './dialogue.js';
 
@@ -94,6 +95,11 @@ export function baseAlert(state, api) {
       if (state.baseAlertSeen[key] === state.turn) continue;
       state.baseAlertSeen[key] = state.turn;
       const what = a.id === me.home ? '拠点' : '確保した霊地';
+      const pact = pactOf(state, me, e);
+      if (pact) { // 協定中の相手は【警告】にしない（2026-12-03 不具合報告：同盟相手なのに敵だと思わせていた）
+        api.log(state, 'narr', `${pact.type}中の${e.master.name}の陣営が、${me.master.name}の${what}（${a.name}）に立ち寄っている。`, `${sense}、気づいた（協定中なので警告にしない）`, { factions: [me.id, e.id] });
+        continue;
+      }
       api.log(state, 'climax', `【警告】${S(e)}の陣営が、${me.master.name}の${what}（${a.name}）に入り込んでいる。`, `${sense}、気づいた（同じ相手と場所のお知らせは1日1回）`, { factions: [me.id, e.id], important: true });
     }
   }
