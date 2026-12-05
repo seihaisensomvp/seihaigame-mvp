@@ -159,7 +159,7 @@ export function rollInner(cs) {
   D.fears = [FEARS[dN(cs, FEARS.length) - 1]];
   if (dN(cs, 6) >= 4) D.fears.push(FEARS[dN(cs, FEARS.length) - 1]);
   D.archetypes = [...new Set(D.archetypes)]; D.fears = [...new Set(D.fears)];
-  note(cs, `内面：${Object.entries(D.big5).map(([k, v]) => `${k.replace(/性|傾向/, '')}${'EDCBA'[v - 1]}`).join(' ')} ／ ${D.archetypes.join('・')} ／ 求めるもの：${D.desires.join('・')} ／ 苦手：${D.fears.join('・')}`);
+  note(cs, `内面：${D.archetypes.join('・')} ／ 求めるもの：${D.desires.join('・')} ／ 苦手：${D.fears.join('・')}`);
 }
 export function rerollOne(cs, kind) {
   const D = cs.d;

@@ -10,6 +10,7 @@ import { playerOf, visibleEnemies, decisionStatus } from './decisions.js';
 import { inferToneTags } from './dialogue.js';
 import { ambushOdds, willVs, tracked } from './drama.js';
 import { LEYLINE, ACTIVITY, MANA2, REPAIR } from '../data/rules.js';
+import { fatigueOf } from './life.js';
 const manaPerfOf = (f) => MANA2.perf.find((p) => (f.svManaMax ? f.svMana / f.svManaMax : 1) >= p.at)?.label || '';
 
 const S = (f) => `{{S:${f.id}}}`;
@@ -42,7 +43,7 @@ export function itemHint(state, f, id, api) {
 export const THEORY = [
   '【聖杯戦争の心得 一】真名は弱点。自分の英霊の真名は隠し、敵の真名を探れ。看破すれば戦いが有利になる（方針「偵察」・使い魔・情報網）。',
   '【聖杯戦争の心得 二】序盤は無理に戦わない。霊地を押さえて魔力を蓄え、敵の正体と居場所を探るのが定石。',
-  '【聖杯戦争の心得 三】魔力と眠気を見張れ。英霊の蓄えが赤字になるとマスターの命を削り、寝不足は奇襲を招く。',
+  ACTIVITY.useFatigue ? '【聖杯戦争の心得 三】魔力と眠気を見張れ。英霊の蓄えが赤字になるとマスターの命を削り、寝不足は奇襲を招く。' : '【聖杯戦争の心得 三】魔力を見張れ。英霊の蓄えが赤字になると、マスターの命を削る。',
   '【聖杯戦争の心得 四】騒ぎを起こしすぎると監督役に睨まれ、討伐令で狙われる。街中での宝具は控えめに。',
   '【聖杯戦争の心得 五】同盟は便利だが、残りが少なくなれば崩れる。誰を最後の敵にするかを考えておけ。',
 ];
@@ -72,7 +73,7 @@ export function slotAdvice(state, api) {
   const foes = visibleEnemies(state, f);
   const near = foes.filter((o) => o.location === f.location || area.neighbors.includes(o.location) || tracked(state, f.id, o.id));
   const out = []; // [key, 台詞, 話し手('sv'|'comp')]
-  if ((f.fatigue || 0) >= ACTIVITY.penalty[1].at - 5) out.push(['sleep', `眠気が${Math.round(f.fatigue)}だ。この先は奇襲を受けやすくなる。決断「眠る」で休め`, 'sv']);
+  if (fatigueOf(f) >= ACTIVITY.penalty[1].at - 5) out.push(['sleep', `眠気が${Math.round(f.fatigue)}だ。この先は奇襲を受けやすくなる。決断「眠る」で休め`, 'sv']);
   if (f.mHp / f.mMaxHp < 0.5) out.push(['hp', `傷が深い（生命${f.mHp}/${f.mMaxHp}）。回復の道具があれば使え。無ければしばらく前に出るな`, 'sv']);
   const days = manaDays(f);
   if (days < 1.5) out.push(['mana', `この調子だと、魔力は${days < 0.5 ? '半日' : '一日'}ほどしか持たない。方針を「温存」にするか、霊地を押さえろ`, 'sv']);
@@ -84,7 +85,7 @@ export function slotAdvice(state, api) {
   const unknown = foes.filter((o) => !state.intel[f.id]?.[o.id]?.revealed).length;
   if (!near.length && unknown >= 2) out.push(['scout', `正体の分からない敵がまだ${unknown}騎いる。方針「偵察」か使い魔で探るのが先決だと思う`, 'comp']);
   const ley = [area, ...area.neighbors.map((id) => state.map.byId[id])].find((a) => LEYLINE[a.leyline].grade > 0 && !a.owner);
-  if (ley && days < 3) out.push(['ley', `${ley.name}の霊脈が空いてる。押さえれば魔力の回復が上がるよ（方針「霊地確保」）`, 'comp']);
+  if (ley && days < 3) out.push(['ley', `${ley.name}の霊脈が空いている。押さえれば魔力の回復が上がる（方針「霊地確保」）`, 'comp']);
   if (!out.length) return;
   const last = state.lastAdvice || {};
   const pick = out.find(([k]) => last.key !== k || state.phaseIndex - (last.at ?? -99) >= 4);
@@ -106,7 +107,7 @@ export function recommendDecisions(state) {
   const foes = visibleEnemies(state, f);
   const near = foes.filter((o) => o.location === f.location || area.neighbors.includes(o.location));
   const bag = (f.gear?.bag || []).map((u) => ITEMS[f.items[u]?.id]).filter(Boolean);
-  if ((f.fatigue || 0) >= 55) add('眠る', `眠気${Math.round(f.fatigue)}：寝不足になる前に`);
+  if (fatigueOf(f) >= 55) add('眠る', `眠気${Math.round(f.fatigue)}：寝不足になる前に`);
   if (f.mana / f.manaMax < 0.4 && bag.some((it) => it.fx.use?.mana)) add('道具を使う', '魔力が4割を切った：宝石で補充');
   if (f.mHp / f.mMaxHp < 0.5 && bag.some((it) => it.fx.use?.heal)) add('道具を使う', '生命が半分を切った：回復の道具を');
   if (bag.some((it) => it.slot !== '道具')) add('装備を整える', '道具袋に装備できる品がある');
@@ -130,5 +131,5 @@ export function analysis(state) {
     const known = o.location === f.location || area.neighbors.includes(o.location) || tracked(state, f.id, o.id);
     return { f: o, known, win: f.alive ? winOdds(f, o) : 0, ambush: f.alive ? ambushOdds(state, f, o) : 0, will: f.alive ? willVs(state, f, o).v : 0, revealed: !!state.intel[f.id]?.[o.id]?.revealed, pct: state.intel[f.id]?.[o.id]?.pct || 0 };
   });
-  return { f, mana: manaDays(f), retreat: f.alive ? retreatOdds(f) : 0, fatigue: f.fatigue || 0, perf: manaPerfOf(f), foes, rec: recommendDecisions(state) };
+  return { f, mana: manaDays(f), retreat: f.alive ? retreatOdds(f) : 0, fatigue: fatigueOf(f), perf: manaPerfOf(f), foes, rec: recommendDecisions(state) };
 }

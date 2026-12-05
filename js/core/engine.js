@@ -11,7 +11,7 @@ import { evaluatePact } from './diplomacy.js';
 import { CLIMATES } from '../data/geo.js';
 import { generateMap, shortestPath, assignHomes } from './mapgen.js';
 import { computeServant, computeMaster, applyBalance, humanVsServantGap, humanSurviveChance, r2, clamp } from './calc.js';
-import { pickTemplate, render, resolveRelation, speak, servantLog, describeArea, inferToneTags, secondOf, muteSpeech, writeSpeech, politeSpeech, isPoliteServant, isBerserkServant } from './dialogue.js';
+import { pickTemplate, render, resolveRelation, speak, servantLog, describeArea, inferToneTags, secondOf, muteSpeech, writeSpeech, politeSpeech, isPoliteServant, isBerserkServant, masterSpeech, isMasterVoiceServant } from './dialogue.js';
 import { NARRATION, COMPANION_DIALOGUE } from '../data/templates.js';
 import { PHASE, LEYLINE, LOCATION_TAG_RULES, POLICIES, PERSONALITY_POLICY_WEIGHTS, COMBAT, INTEL, INTEL_POLICIES, STRATEGY } from '../data/rules.js';
 import { strategyPolicies } from './strategy.js';
@@ -45,6 +45,8 @@ import * as W from './world.js';
 import './together.js'; // 決断「英霊と語らう」
 import * as LU from './lure.js';
 import * as SF from './skillFx.js';
+import * as SB from './sealBoost.js';
+import * as MB from './miseba.js';
 import * as SIG from './signature.js';
 import * as EG from './endgame.js';
 import * as WM from './warmth.js';
@@ -134,7 +136,7 @@ export function createGame(data, opt = {}) {
       record: { battles: 0, kills: 0 },
       lastBattleAt: -99,
       companion: null,
-      fatigue: 20, activity: '戦争', neglectToday: 0,
+      fatigue: ACTIVITY.useFatigue ? 20 : 0, activity: '戦争', neglectToday: 0,
     });
     const nf = factions[factions.length - 1];
     // 英霊の魔力の蓄え（魔力ステータス・単独行動で増える）
@@ -326,12 +328,26 @@ function noModern(state, t) {
   return t.replace(/現代の服に身を包んだ(\{\{S:(F\d+)\}\})は、街の雑踏にすっかり溶け込んでいる。/g, (m, s, fid) => (state.factions.find((x) => x.id === fid)?.servant.noModern ? `${s}は霊体となり、雑踏の中を音もなくついてくる。` : m))
     .replace(/現代の服をまとった(\{\{S:(F\d+)\}\})が歩いている/g, (m, s, fid) => (state.factions.find((x) => x.id === fid)?.servant.noModern ? `フードを目深にかぶった${s}が、少し離れて歩いている` : m));
 }
+/**
+ * カットイン（DESIGN.md 131節・外連味②）：主人公の英霊・マスターなら金、主人公と戦っている相手なら赤（foe）。それ以外は出さない
+ * kind：'np'（宝具）・'seal'（令呪）・'endure'（踏みとどまり）。text は大きく出す文字、sub は添える一行
+ */
+function cutinOf(state, f, kind, text, sub = '') {
+  if (!f) return null;
+  if (f.id === state.playerId) return { kind, text, sub };
+  if (state._fightIds?.includes(f.id) && state._fightIds.includes(state.playerId)) return { kind, text, sub, foe: true };
+  return null;
+}
 function log(state, kind, text, detail = '', extra = {}) {
+  // 令呪のカットインは、令呪を使った後の最初の場面の文に付ける（魔力の行・区切りには付けない）
+  if (state._pendingCutin && !extra.cutin && !['status', 'sep', 'system', 'header'].includes(kind)) { extra = { ...extra, cutin: state._pendingCutin }; state._pendingCutin = null; }
   // 狂化して言葉を失った英霊の台詞は「唸り声から、そう言っている気がした」に
   const mute = (fid) => SIG.isMuteNow(state.factions.find((x) => x.id === fid), isBerserkServant, state); // 獣化中も
   const writer = (fid) => SIG.isWriterNow(state.factions.find((x) => x.id === fid), state); // 筆談（理性はあるが、外套を纏う限り声は出ない）
   const polite = (fid) => { const f = state.factions.find((x) => x.id === fid); return f && !f.beast && isPoliteServant(f.servant) ? f.servant : null; }; // 丁寧な口調の英霊：汎用の台詞の荒い語尾を直す
-  const fix = (t) => noModern(state, writeSpeech(politeSpeech(muteSpeech(t, mute), polite), writer));
+  const master = (fid) => { const f = state.factions.find((x) => x.id === fid); return f && !f.beast && isMasterVoiceServant(f.servant) ? f.servant : null; }; // マスターへの話し方が決まっている英霊（敵に向けた台詞は除く）
+  const toMaster = (t) => (extra.voice === 'foe' ? t : masterSpeech(t, master));
+  const fix = (t) => noModern(state, writeSpeech(politeSpeech(toMaster(muteSpeech(t, mute)), polite), writer));
   text = fix(text);
   if (extra.lines) extra = { ...extra, lines: extra.lines.map(fix) };
   const e = { turn: state.turn, phase: state.phase, kind, text, detail, ...extra };
@@ -423,13 +439,22 @@ function separator(state, level, text, before, ids = null, extra = {}) {
 /** テンプレートを抽選して地の文ログを出す */
 /** 現代の服を着る英霊か（テンプレートの when.modern で、着替えて街に溶け込む場面を選び分ける） */
 const modernCtx = (state, extra, ctx) => ({ modern: !(extra?.factions || []).some((id) => state.factions.find((x) => x.id === id)?.servant?.noModern), ...ctx });
+// 2026-12-05 不具合報告（TADVJ4UJ）：マスターが倒れた（暗殺など）英霊の場面で、死んだマスターが歩いたり令呪を使ったりする文を選ばない。
+//   varsOf が _noAm／_noBm（その側のマスターがもういない）を付ける。マスター名の無い文が残っていればそちらだけから選ぶ（無ければ元のまま）。
+//   ctx.stray：はぐれの英霊だけの文（when: { stray: true }）を選べるようにする
+function aliveMasterList(list, vars) {
+  if (!list || !(vars?._noAm || vars?._noBm)) return list;
+  const ok = list.filter((x) => { const t = typeof x === 'string' ? x : x.t; return !(vars._noAm && t.includes('{Am}')) && !(vars._noBm && t.includes('{Bm}')); });
+  return ok.length ? ok : list;
+}
+const strayCtx = (vars, ctx) => (vars?._noAm ? { stray: true, ...ctx } : ctx);
 function narrate(state, key, ctx, vars, detail = '', extra = {}) {
-  const tpl = pickTemplate(state.rng, NARRATION[key], modernCtx(state, extra, ctx));
+  const tpl = pickTemplate(state.rng, aliveMasterList(NARRATION[key], vars), modernCtx(state, extra, strayCtx(vars, ctx)));
   if (tpl) log(state, 'narr', render(tpl.t, vars), detail, extra);
 }
 /** テンプレート一覧から1つ選んでログに出す（kind 指定可） */
 function emit(state, list, ctx, vars, kind = 'narr', detail = '', extra = {}) {
-  const tpl = pickTemplate(state.rng, list, modernCtx(state, extra, ctx));
+  const tpl = pickTemplate(state.rng, aliveMasterList(list, vars), modernCtx(state, extra, strayCtx(vars, ctx)));
   if (tpl) log(state, kind, render(tpl.t, vars), detail, extra);
   return tpl;
 }
@@ -447,6 +472,7 @@ const api = {
   queueDecision: (...a) => queueDecision(...a), evaluatePact: (...a) => evaluatePact(...a), path: (...a) => shortestPath(...a),
   spendMana: (...a) => spendMana(...a), sealMana: (...a) => sealMana(...a), becomeStray: (...a) => becomeStray(...a), becomeLone: (...a) => becomeLone(...a),
   retreat: (...a) => retreat(...a), say: (...a) => say(...a), // say：英霊の台詞（決断の後の掛け合いなど）
+  cutin: (state, f, kind, text, sub) => { const c = cutinOf(state, f, kind, text, sub); return c ? { cutin: c } : {}; }, // カットインの印（log の extra に混ぜる）
 };
 const unlockDecisions = (state) => unlockDecisionsCore(state, api);
 const specialPolicyActions = (state, list) => specialPolicyCore(state, list, api);
@@ -577,10 +603,10 @@ EP.EPI_HOOK.finishWar = finishWar;
 const SAY_RECALL = { 劣勢: '劣勢', 勝利: '勝利', 脱落: '脱落の間際' }; // この場面の台詞の代わりに、追憶を語ることがある
 function say(state, f, situation, ctx, vars, extra = {}) {
   if (SAY_RECALL[situation] && RM.recall(state, f, SAY_RECALL[situation], api)) return;
-  ctx = { ...ctx, bond: bondTier(f.bond), knowFav: f.know?.fav.length ? 'あり' : 'なし' }; // 絆の段階・好物の判明で台詞が変わる
+  ctx = { ...ctx, bond: bondTier(f.bond), knowFav: f.know?.fav.length ? 'あり' : 'なし', ...(f.masterAlive === false ? { noMaster: true } : {}) }; // 絆の段階・好物の判明で台詞が変わる／主のいない英霊は「マスター」に呼びかけない
   if (f.know?.fav.length) vars = { fav: state.rng.pick(f.know.fav), ...vars };
   const line = speak(state.rng, f.servant, situation, ctx, vars, { state, key: `${f.id}:${f.servant.id}` });
-  if (line) log(state, 'speech', line.gesture ? line.text.split('{who}').join(S(f)) : `${S(f)}：${line.text}`, `台詞ソース: ${line.source}`, { factions: [f.id], ...extra });
+  if (line) log(state, 'speech', line.gesture ? line.text.split('{who}').join(S(f)) : `${S(f)}：${line.text}`, `台詞ソース: ${line.source}`, { factions: [f.id], ...(line.foe ? { voice: 'foe' } : {}), ...extra });
 }
 /** 戦いの始まりの追憶（主人公の英霊）：奇襲された／決戦／元の盟友と。戦ったことも記録する（かつての敵と手を組む） */
 function encounterRecall(state, a, b, ambusher, duel) {
@@ -603,7 +629,9 @@ PACT_HOOK.on = (state, a, b, type) => {
 const varsOf = (state, a, b, area, more = {}) => ({
   A: a ? S(a) : '', Am: a?.master.name,
   B: b ? S(b) : '', Bm: b?.master.name,
-  C: a?.companion?.data.name || '', loc: area?.name, ...more,
+  C: a?.companion?.data.name || '', loc: area?.name,
+  _noAm: !!a && a.masterAlive === false, _noBm: !!b && b.masterAlive === false, // マスターがもういない（文の選び分けに使う。本文には出ない）
+  ...more,
 });
 /** 関係の種類と、その出どころ（因縁設定か、タグからの推定か）。固有の関係台詞は、因縁設定の相手にだけ使う */
 const relCtx = (r) => ({ rel: r.type, relSrc: r.source, foeId: r.foe }); // foeId：相手ごとの台詞（dialogue.相手.<ID>.遭遇）
@@ -815,6 +843,8 @@ function sealMana(state, f, frac = SEAL_MANA) {
   if (!f.masterAlive) return;
   const add = Math.round(f.manaMax * frac); const before = f.mana;
   f.mana = r2(Math.min(f.manaMax, f.mana + add));
+  const ci = cutinOf(state, f, 'seal', '令呪をもって命ずる', f.id === state.playerId ? `残り${f.seals}画` : '――敵のマスターが、令呪を切った');
+  if (ci) state._pendingCutin = ci;
   if (f.id === state.playerId) log(state, 'status', `令呪の魔力が流れ込んだ。マスターの魔力 ${Math.round(before)}→${Math.round(f.mana)}（+${Math.round(f.mana - before)}）`, `令呪1画＝魔力の最大の${Math.round(frac * 100)}%`, { factions: [f.id] });
 }
 /** 眠ると魔力が大きく戻る（霊地・拠点ならさらに） */
@@ -843,7 +873,8 @@ function manaPhase(state, f) {
   const role = ROLES[f.master.role]?.regen || 0;
   const workshop = f.location === f.home ? (f.fort ? D.fortRegen(f) : f.workshop ? DECISION_RULES.workshopRegen : 0) : 0;
   const sleep = f.activity === '睡眠' ? ACTIVITY.sleepRegen : 1;
-  const regen = r2((f.mc.manaRegen * PHASE[state.phase].regenMul * pol.regenMul * (state.climate.regen || 1) * pen.regen * sleep + LEYLINE[area.leyline].regen + (LEYLINE[area.leyline].grade > 0 ? (state.climate.leyRegen || 0) : 0) + tagRule(area, 'regen') + owned + role + workshop + (f.masterAlive ? EQ.gearFx(f, 'regen') : 0)) * MANA2.regenSlotMul); // 装備（魔力炉の指輪など）
+  const costMul = !ACTIVITY.useFatigue && f.masterAlive && MY.fatiguePerSlot(f.master) > 0 ? ACTIVITY.costRegenMul : 1; // 異能・起源の代償（眠気をなくした代わり。DESIGN.md 127節）
+  const regen = r2((f.mc.manaRegen * PHASE[state.phase].regenMul * pol.regenMul * (state.climate.regen || 1) * pen.regen * sleep * costMul + LEYLINE[area.leyline].regen + (LEYLINE[area.leyline].grade > 0 ? (state.climate.leyRegen || 0) : 0) + tagRule(area, 'regen') + owned + role + workshop + (f.masterAlive ? EQ.gearFx(f, 'regen') : 0)) * MANA2.regenSlotMul); // 装備（魔力炉の指輪など）
   // 眠り：いつもの回復に加えて、霊地・拠点で眠るほど大きく戻る
   let rest = 0; const restNotes = [];
   if (f.masterAlive && f.activity === '睡眠') {
@@ -892,16 +923,21 @@ function manaPhase(state, f) {
 export function stepPhase(state, input = {}) {
   if (state.over || state.pendingDecision) return state; // 選択待ちの間は進まない
   state.battleMode = input.battleMode || '自動';
+  if (state._phaseGen) { if (runPhaseGen(state)) state.stage = 'A'; return state; } // 見せ場の続き（選んだ後）
+  state.misebaOn = !!input.miseba && !input.autoDecide; // 戦いの見せ場で選ぶ（設定。一括で進める時は自動）
   if (state.stage !== 'B') {
     if (input.playerPolicy === '自動') { autoDecisions(state); if (state.pendingDecision || state.over) return state; }
     prepPhase(state, input);
     state.stage = 'B';
     if (offerEncounterChoice(state, input)) return state;
   }
-  resolvePhase(state, input);
-  state.stage = 'A';
+  setPhaseGen(state, resolvePhase(state, input));
+  if (runPhaseGen(state)) state.stage = 'A';
   return state;
 }
+/** 後半（遭遇と戦闘）はジェネレーター：見せ場（miseba.js）で止まり、選んだら同じ所から続く。状態の写しには入れない */
+function setPhaseGen(state, g) { Object.defineProperty(state, '_phaseGen', { value: g, writable: true, enumerable: false, configurable: true }); }
+function runPhaseGen(state) { const r = state._phaseGen.next(); if (r.done) { state._phaseGen = null; return true; } return false; }
 
 const slotOf = (state) => SLOTS[state.slotIdx || 0];
 
@@ -912,6 +948,7 @@ function prepPhase(state, input) {
   state.phase = SL.phase; state.slot = SL.key;
   state.phaseIndex = (state.turn - 1) * PPD + (state.slotIdx || 0);
   if ((state.slotIdx || 0) === 0) { D.chapterHeader(state, api); CH.dayStart(state, snapshotOf(state)); } // 毎朝の章扉（1日＝1章）
+  if ((state.slotIdx || 0) === 0 && state.turn > 1) D.dawnDream(state, api, 'dawn'); // 夜明けの夢（DESIGN.md 127節）
   if ((state.slotIdx || 0) === 0) { UQ.morning(state, api); UQ.richMorning(state, api); LV.liveMorning(state); SO.soloMorning(state, api); SG.siegeMorning(state, api); SG.escortMorning(state, api); INF.infilMorning(state, api); FT.fateMorning(state, api); SIG.druidSense(state, api); } // 英霊固有：朝刊（英雄議事録）／金銭に恵まれた英霊
   CH.slotStart(state);
   SF.tickFields(state, api); // 場の宝具の期限切れ
@@ -1027,9 +1064,9 @@ function statusLog(state, me, SL) {
   const area = state.map.byId[me.location];
   const parts = [];
   if (me.alive) parts.push(`霊基 ${Math.round(me.sHp)}/${me.sMaxHp}`, `英霊の蓄え ${manaPerf(me).label}`);
-  const fat = Math.round(me.fatigue || 0);
-  const sleepy = fat >= ACTIVITY.penalty[0].at ? '（限界！ 眠らないと倒れる）' : fat >= ACTIVITY.penalty[1].at ? '（寝不足。決断「眠る」を考えよう）' : fat >= ACTIVITY.penalty[1].at - 15 ? `（あと${ACTIVITY.penalty[1].at - fat}で寝不足）` : '';
-  parts.push(`魔力 ${Math.round(me.mana)}/${me.manaMax}`, `生命 ${me.mHp}/${me.mMaxHp}`, `眠気 ${fat}${sleepy}`);
+  const fat = Math.round(ACTIVITY.useFatigue ? me.fatigue || 0 : 0);
+  const sleepy = !ACTIVITY.useFatigue ? '' : fat >= ACTIVITY.penalty[0].at ? '（限界！ 眠らないと倒れる）' : fat >= ACTIVITY.penalty[1].at ? '（寝不足。決断「眠る」を考えよう）' : fat >= ACTIVITY.penalty[1].at - 15 ? `（あと${ACTIVITY.penalty[1].at - fat}で寝不足）` : '';
+  parts.push(`魔力 ${Math.round(me.mana)}/${me.manaMax}`, `生命 ${me.mHp}/${me.mMaxHp}`, ...(ACTIVITY.useFatigue ? [`眠気 ${fat}${sleepy}`] : []));
   if (me.alive && me.will !== undefined) parts.push(`戦意 ${D.willTier(me.will)}`);
   if (me.repair) parts.push(`修復中（霊基+${RP.healOf(state, me)}／時間帯・動けない）`);
   parts.push(`令呪 ${me.seals}画`);
@@ -1056,7 +1093,7 @@ function statusLog(state, me, SL) {
   me._statusSig = sig;
   const same = prev && !sleepy && SL.key !== '夜' && Object.keys(sig).every((k) => prev[k] === sig[k]);
   if (same) {
-    const nums = [me.alive ? `霊基${Math.round(me.sHp)}` : '', `魔力${Math.round(me.mana)}`, `生命${me.mHp}`, `眠気${fat}`].filter(Boolean).join('・');
+    const nums = [me.alive ? `霊基${Math.round(me.sHp)}` : '', `魔力${Math.round(me.mana)}`, `生命${me.mHp}`, ACTIVITY.useFatigue ? `眠気${fat}` : ''].filter(Boolean).join('・');
     log(state, 'status', `【${SL.label}を終えて】${area.name}｜${nums}｜次は${next.label}`, '', { factions: [me.id], brief: true }); return;
   }
   log(state, 'status', `【${SL.label}を終えて】${me.master.name}：${area.name}${dest}｜${parts.join('・')}${seen.length ? `｜敵の気配：${seen.join('、')}` : ''}${pacts.length ? `｜協定：${pacts.join('、')}` : ''}｜次は${next.label}`, '', { factions: [me.id] });
@@ -1099,7 +1136,7 @@ function crossingPhase(state) {
 }
 
 /** 後半：遭遇と戦闘 → 消滅・監督役・勝敗 → 会話 → 次の時間帯へ */
-function resolvePhase(state, input) {
+function* resolvePhase(state, input) {
   const { rng, map } = state;
   const SL = slotOf(state);
   const phaseStart = state._phaseStart || snapshotOf(state);
@@ -1192,8 +1229,8 @@ function resolvePhase(state, input) {
         log(state, 'narr', describeArea(rng, area), '', { area: area.id, factions: ids, flavor: true });
         state._npUsed = false;
         const melee = joiners.length + arrivals.length > 0;
-        if (melee) resolveMelee(state, area, parts, arrivals, enc);
-        else { resolveBattle(state, area, a, b, enc); frelAdd(state, a, b, FACTION_REL.delta.battle); }
+        if (melee) yield* resolveMelee(state, area, parts, arrivals, enc);
+        else { yield* resolveBattle(state, area, a, b, enc); frelAdd(state, a, b, FACTION_REL.delta.battle); }
         // 居合わせたが乱入しなかった陣営
         for (const x of here) if (x.alive && !ids.includes(x.id) && x.location === area.id) narrate(state, 'stayOut', ctxOf(state, area, { tone: [] }), varsOf(state, x, null, area), '', { factions: [x.id], flavor: true });
         // 騒乱度が上がり、周りの陣営が戦いを察知する
@@ -1306,7 +1343,7 @@ export function stepTurns(state, n, input = {}) {
   while (!state.over && state.turn < target && guard++ < n * PPD * 3) {
     while (input.autoDecide && state.pendingDecision) resolveDecision(state, state.pendingDecision.options[0].key);
     if (state.pendingDecision) break;
-    stepPhase(state, input);
+    stepPhase(state, { ...input, miseba: false }); // 一括で進める時は、見せ場で止めない
   }
   while (input.autoDecide && state.pendingDecision) resolveDecision(state, state.pendingDecision.options[0].key);
   return state;
@@ -1347,8 +1384,8 @@ function unitOf(f) {
 }
 
 /** 戦いの最中か（筆談の英霊は、戦いの中では手帳を使えない） */
-function resolveBattle(state, area, a, b, enc) { state._battling = true; try { return resolveBattleCore(state, area, a, b, enc); } finally { state._battling = false; } }
-function resolveBattleCore(state, area, a, b, enc) {
+function* resolveBattle(state, area, a, b, enc) { state._battling = true; state._fightIds = [a.id, b.id]; try { MB.battleOpen(state); return yield* resolveBattleCore(state, area, a, b, enc); } finally { SB.sealClear(state); state._battling = false; state._fightIds = null; } }
+function* resolveBattleCore(state, area, a, b, enc) {
   const { rng } = state;
   RP.repairCaught(state, a, b, api); RP.repairCaught(state, b, a, api); // 修復の最中を見つかった
   a.record.battles++; b.record.battles++;
@@ -1400,7 +1437,7 @@ function resolveBattleCore(state, area, a, b, enc) {
   }
 
   const used = { [a.id]: { np: false, seal: false, boost: morale[a.id] }, [b.id]: { np: false, seal: false, boost: morale[b.id] } };
-  for (const f of [a, b]) if (f.sealBoost) { used[f.id].boost *= COMBAT.seal.boostAtkMul; f.sealBoost = false; }
+  for (const f of [a, b]) if (f.sealBoost) { const sb = SB.sealBoost(state, f); f.sealBoost = false; log(state, 'narr', `${f.master.name}の令呪の命が、${S(f)}の霊基に満ちている。`, SB.sealNote(sb), { factions: [f.id] }); } // 決断の令呪「全力で戦え」
   for (const f of [a, b]) D.tacticStart(state, f, used, api); // 主人公の戦い方（令呪で強化して挑む）
   FMN.formationStart(state, area, a, b, api); // 隊列（マスター前衛・英霊後衛）
   EG.battleOpen(state, area, a, b, api); // 終盤：残りの数・主従の覚悟
@@ -1414,6 +1451,7 @@ function resolveBattleCore(state, area, a, b, enc) {
   }
 
   for (let round = 1; round <= COMBAT.roundsPerBattle && !ended; round++) {
+    state._round = round;
     const order = [a, b].sort((x, y) => (y.sc.combat.spd + rng.float() * 2 + (y === ambusher && round === 1 ? 5 : 0))
       - (x.sc.combat.spd + rng.float() * 2 + (x === ambusher && round === 1 ? 5 : 0)));
     for (const atk of order) {
@@ -1421,13 +1459,14 @@ function resolveBattleCore(state, area, a, b, enc) {
       if (!atk.alive || !def.alive || atk.sHp <= 0 || def.sHp <= 0) { ended = true; break; }
       const defHp = def.sHp;
       if (FMN.formationOf(state, atk) === 'master') FMN.masterFrontAction(state, area, atk, def, used, ambusher === atk && round === 1, api);
-      else servantAction(state, area, atk, def, used, relOf(atk), ambusher === atk && round === 1);
+      else yield* servantAction(state, area, atk, def, used, relOf(atk), ambusher === atk && round === 1);
+      if (used._end) { ended = true; break; } // 見せ場①で退いた
       if (defHp > 0 && def.alive) FMN.redirectToFront(state, area, def, atk, defHp - def.sHp, api); // 前衛のマスターが受け止める
       atk._npWide = false;
-      SIG.awaken(state, def, api, used); SIG.awaken(state, atk, api, used); // 覚醒：一度だけ踏みとどまる
+      awakenX(state, def, api, used); awakenX(state, atk, api, used); // 覚醒：一度だけ踏みとどまる
       if (def.sHp <= 0 || atk.sHp <= 0) { ended = true; break; }
       if (FMN.formationOf(state, atk) !== 'master') masterIntervention(state, area, atk, def, ambusher === atk);
-      SIG.awaken(state, def, api, used);
+      awakenX(state, def, api, used);
       if (def.sHp <= 0) { ended = true; break; }
     }
     // 援軍の攻撃
@@ -1435,27 +1474,34 @@ function resolveBattleCore(state, area, a, b, enc) {
       if (ended || !h.f.alive || !h.foe.alive || h.foe.sHp <= 0) continue;
       const dmg = Math.max(1, Math.round(h.f.sc.combat.atk * 1.6 * PACT.assistDmgMul * rng.range(0.8, 1.2) - h.foe.sc.combat.def * 0.5));
       h.foe.sHp = Math.max(0, h.foe.sHp - dmg);
-      SIG.awaken(state, h.foe, api, used);
+      awakenX(state, h.foe, api, used);
       emit(state, DIPLO.assist, ctxOf(state, area), varsOf(state, h.f, h.foe, area), 'narr', `援護 ${dmg}ダメージ（${h.f.servant.class}の攻撃${h.f.sc.combat.atk}×1.6×${PACT.assistDmgMul}）/ ${h.foe.servant.class} 残霊基${h.foe.sHp}`, { factions: [h.f.id, h.side.id, h.foe.id] });
       if (h.foe.sHp <= 0) ended = true;
     }
-    for (const f of [a, b]) { SIG.tickBleed(state, f, api, true); SIG.awaken(state, f, api, used); SIG.beastRound(state, f, api); if (f.sHp <= 0) ended = true; } // 継続ダメージ・獣化の再生
-    if (round === 1 && !ended) { SN.battleWatch(state, area, [a, b], api, { canSnipe: true }); for (const f of [a, b]) { SIG.awaken(state, f, api, used); if (f.sHp <= 0) ended = true; } } // 見張り中の主人公：目撃・横槍
+    for (const f of [a, b]) { SIG.tickBleed(state, f, api, true); awakenX(state, f, api, used); SIG.beastRound(state, f, api); if (f.sHp <= 0) ended = true; } // 継続ダメージ・獣化の再生
+    if (round === 1 && !ended) { SN.battleWatch(state, area, [a, b], api, { canSnipe: true }); for (const f of [a, b]) { awakenX(state, f, api, used); if (f.sHp <= 0) ended = true; } } // 見張り中の主人公：目撃・横槍
+    SB.sealTick(state, [a, b]); // 令呪の強化：残りのラウンドを減らす
     // ラウンド終了時：令呪・撤退
     for (const f of [a, b]) {
       if (ended) break;
       const foe = f === a ? b : a;
       const hpR = f.sHp / f.sMaxHp;
       EG.lowHp(state, f, used, api); // 霊基が軋む
+      if (hpR < MB.MISEBA_RULES.crisisHp && f.sHp > 0 && f.id === state.playerId && !state._miseba?.crisis?.[f.id] && MB.canAsk(state, f)) { // 見せ場②
+        state._miseba.crisis[f.id] = true;
+        const r = yield* crisisScene(state, area, f, [foe], used, !noRetreat);
+        if (r === 'end') { ended = true; break; }
+        if (r) continue;
+      }
       if (hpR < 0.25 && f.seals > 0 && f.masterAlive && !used[f.id].seal && f.sHp > 0) {
         used[f.id].seal = true; f.seals--; sealMana(state, f);
         const foeR = foe.sHp / foe.sMaxHp;
         const boost = foeR < 0.35 || f.master.personality === '好戦' ? rng.chance(0.8) : rng.chance(0.35);
         if (boost) {
-          used[f.id].boost = COMBAT.seal.boostAtkMul; f.sHp = Math.min(f.sMaxHp, f.sHp + COMBAT.seal.boostHeal);
+          const sb = SB.sealBoost(state, f); f.sHp = Math.min(f.sMaxHp, f.sHp + COMBAT.seal.boostHeal);
           const extraHeal = BOND.effect[bondTier(f.bond)].sealHeal || 0;
           f.sHp = Math.min(f.sMaxHp, f.sHp + extraHeal);
-          narrate(state, 'seal', ctxOf(state, area), varsOf(state, f, foe, area), `令呪(強化): 攻撃×${COMBAT.seal.boostAtkMul} 霊基+${COMBAT.seal.boostHeal}${extraHeal ? `+絆${extraHeal}` : ''} / 残り令呪${f.seals}`, { factions: [f.id] });
+          narrate(state, 'seal', ctxOf(state, area), varsOf(state, f, foe, area), `${SB.sealNote(sb)}・霊基+${COMBAT.seal.boostHeal}${extraHeal ? `+絆${extraHeal}` : ''} / 残り令呪${f.seals}`, { factions: [f.id] });
           bondChange(state, f, isProud(f.servant) ? BOND.event.sealBoostProud : BOND.event.sealBoost, '令呪による強化', api);
           say(state, f, '劣勢', ctxOf(state, area, relCtx(relOf(f))), {});
         } else {
@@ -1482,6 +1528,7 @@ function resolveBattleCore(state, area, a, b, enc) {
   for (const f of [a, b]) if (f.alive && f.sHp > 0) bondChange(state, f, BOND.event.battleTogether, '共に戦った', api);
   // 交戦で得た手がかり・戦場に残る痕跡
   a.lastBattleAt = state.phaseIndex; b.lastBattleAt = state.phaseIndex;
+  RL.showFought(state, [a, b]); // 興行の対戦カードの二組が刃を交えた（決着の判定に使う）
   for (const [o, t] of [[a, b], [b, a]]) {
     if (t.alive) intelEvent(state, o, t, 'battle', { inPerson: true });
     area.traces.push({ fid: t.id, life: traceLife(state), strength: used[t.id].np ? 1.5 : 1, turn: state.turn });
@@ -1509,7 +1556,203 @@ function resolveBattleCore(state, area, a, b, enc) {
     narrate(state, 'disengage', ctxOf(state, area), varsOf(state, a, b, area), `残霊基 ${a.servant.class} ${a.sHp}/${a.sMaxHp}・${b.servant.class} ${b.sHp}/${b.sMaxHp}`, { factions: [a.id, b.id], area: area.id });
   }
   for (const f of [a, b]) if (SIG.awakenFade(state, f, api)) { releaseLeylines(state, f); becomeLone(state, f); } // 覚醒の代償
+  battleModeHint(state, [a, b]);
 }
+
+/** 戦い方が自動のまま、主人公が初めて戦った後：自分で選べる設定があることを一度だけ教える（ベータ版の感想から・2026-12-05） */
+const BATTLE_MODE_HINT = 'この戦いは自動で進みました。決断タブの「戦闘」を「戦い方を都度指示する」にすると、全力・慎重・マスター援護・令呪で強化 から、戦い方を自分で選べます。';
+function battleModeHint(state, fs) {
+  if (state.battleMode === '都度指示する' || !fs.some((f) => f.id === state.playerId)) return;
+  GD.hintOnce(state, 'battleMode', BATTLE_MODE_HINT, api);
+}
+
+
+/** 覚醒の前に、見せ場で得た「一度だけ踏みとどまる」を確かめる */
+function awakenX(state, f, a, used) { if (MB.lastStand(state, f, api)) return true; return SIG.awaken(state, f, a, used); }
+const KW = (np) => (/対界/.test(np.type + np.desc) ? 1.6 : /対城/.test(np.type + np.desc) ? 1.35 : /対軍|対陣/.test(np.type + np.desc) ? 1.15 : 1);
+/** マスターの台詞（見得） */
+const masterSay = (state, f, foe, area, t, detail = '見得') => log(state, 'speech', `${f.master.name}：${MB.fill(t, state, f, foe, area)}`, detail, { factions: [f.id], speaker: 'master' });
+const servantReply = (state, f, key) => log(state, 'speech', `${S(f)}：${MB.replyOf(state, f, key)}`, `見得の応え（${MB.toneKey(f)}）`, { factions: [f.id] });
+/** 見せ場の「退く」：いつもの撤退の見込み（簡単な形） */
+function misebaFleeChance(state, f) {
+  return r2(Math.min(0.9, (state._inMelee ? 0.45 : 0.35) + f.sc.combat.spd * 0.06 + (POLICIES[f.policy]?.retreatBonus || 0) + (state.climate.retreat || 0) + (f.masterAlive ? MY.retreatBonus(f.master) : 0)));
+}
+/** 身を挺して前に出る：失敗したマスターは宝具の余波を受ける（命を落とすことがある） */
+function masterHurt(state, area, f, foe) {
+  if (!f.masterAlive) return;
+  const R = MB.MISEBA_RULES.shield;
+  const home = f.workshop && f.location === f.home ? 0.8 : 1;
+  const cut = Math.max(0.5, 1 - f.master.prof.body * 0.05);
+  const dmg = Math.max(1, Math.round(f.mMaxHp * R.hurt * home * cut * EQ.gearFx(f, 'guard') * ART.artGuard(f.master)));
+  f.mHp = Math.max(0, f.mHp - dmg);
+  log(state, 'narr', `${f.master.name}は宝具の余波を受けた。`, `身を挺した代償：マスターの生命−${dmg}（最大${f.mMaxHp}の${Math.round(R.hurt * 100)}%×陣地${home}×体術${r2(cut)}×防具・戦闘術）→ ${f.mHp}`, { factions: [f.id], important: true });
+  if (f.mHp <= 0) {
+    f.masterAlive = false; addTag(f, 'マスター喪失');
+    narrate(state, 'masterDown', ctxOf(state, area), varsOf(state, foe, f, area), `身を挺して前に出た${f.master.name}は、帰らなかった`, { factions: [f.id] });
+    becomeStray(state, f); releaseLeylines(state, f);
+  }
+}
+/** 見せ場①：敵が宝具を構えた。戻り値 { cancel }（宝具は放たれない）／{ mul, result, detail, after } */
+function* npScene(state, area, atk, def, used, np, npCost) {
+  const { rng } = state; const me = def; const foe = atk; const R = MB.MISEBA_RULES;
+  const dPick = INF.npUsable(me) && SIG.beastNpOk(state, me) && !TN.turnNpSealed(me) && !used[me.id].np ? SF.pickNP(state, me, foe, true) : { np: null };
+  const dCost = dPick.np ? r2(me.sc.mana.costs.np * classMod(me, 'npCost') * (dPick.trump ? SF.SKILL_FX.trumpCost : 1) * SIG.npCostMul(me)) : 0;
+  const opts = [];
+  if (dPick.np && (me.forceNP || me.mana + Math.max(0, me.svMana) >= dCost * 0.8)) opts.push(MB.opt('clash'));
+  opts.push(MB.opt('endure'), MB.opt('dodge'));
+  if (me.seals > 0) opts.push(MB.opt('sealGuard'));
+  opts.push(MB.opt('shield'));
+  if (state._inMelee || !isDuelPair(state, atk, def)) opts.push(MB.opt('flee'));
+  const key = yield* MB.ask(state, 'np', me, foe, area, opts, api);
+  if (!key) return { mul: 1 };
+  const fx = { factions: [me.id, foe.id] };
+  const F = (t) => MB.fill(t, state, me, foe, area);
+  const payNP = (f, cost) => { if (f.forceNP) f.forceNP = false; else spendMana(state, f, cost); };
+  switch (key) {
+    case 'clash': {
+      masterSay(state, me, foe, area, MB.MIE.clash);
+      D.npPrelude(state, me, area, api);
+      const meSay = () => say(state, me, '宝具', ctxOf(state, area), { np: dPick.np.name }); // 押し勝った時は、続く宝具の処理の中で言う
+      const pa = MB.clashPower(state, foe, np, KW(np)); const pd = MB.clashPower(state, me, dPick.np, KW(dPick.np));
+      const C = R.clash; const gap = r2(Math.abs(pa - pd) / Math.max(pa, pd));
+      const det = `宝具の激突：『${np.name}』${pa} vs 『${dPick.np.name}』${pd}（ランク×種別×連携×幸運×揺れ）・差${Math.round(gap * 100)}%`;
+      state._npUsed = true; used[foe.id].np = true;
+      const seen = () => { intelEvent(state, me, foe, 'np', { inPerson: true }); intelEvent(state, foe, me, 'np', { inPerson: true }); }; // 結果の後に、互いの宝具を見た手がかり
+      if (gap < C.tie) {
+        meSay(); used[me.id].np = true; payNP(foe, npCost); payNP(me, dCost);
+        for (const x of [me, foe]) x.sHp = Math.max(0, x.sHp - C.tieDmg);
+        log(state, 'climax', F(MB.RESULT.clashTie), `${det} → 相殺（どちらも霊基−${C.tieDmg}）`, { ...fx, important: true, cutin: { kind: 'np', np: dPick.np.name } });
+        seen(); return { cancel: true };
+      }
+      if (pd > pa) {
+        payNP(foe, npCost);
+        log(state, 'climax', F(MB.RESULT.clashWin), `${det} → 押し勝った（相手の宝具は消える・こちらの宝具×${C.winMul}）`, { ...fx, important: true });
+        intelEvent(state, me, foe, 'np', { inPerson: true });
+        yield* servantAction(state, area, me, foe, used, resolveRelation(me.servant, foe.servant), false, { forceNP: dPick.np, trump: dPick.trump, npMul: C.winMul, noMiseba: true });
+        return { cancel: true };
+      }
+      meSay(); used[me.id].np = true; payNP(me, dCost);
+      const mul = r2(Math.max(0.05, 1 - (pd / pa) * C.loseCut));
+      log(state, 'climax', F(MB.RESULT.clashLose), `${det} → 押し負けた（受ける被害×${mul}）`, { ...fx, important: true, cutin: { kind: 'np', np: dPick.np.name } });
+      intelEvent(state, foe, me, 'np', { inPerson: true });
+      return { mul };
+    }
+    case 'endure': {
+      masterSay(state, me, foe, area, MB.MIE.endure); servantReply(state, me, 'endure');
+      const p = MB.endureChance(me, np); const ok = rng.chance(p);
+      if (ok) MB.setRoundMul(state, me, R.endure.rally, '相手の動揺');
+      return { mul: ok ? R.endure.okMul : R.endure.ngMul, result: ok ? MB.RESULT.endureOk : MB.RESULT.endureNg, detail: `受けて立つ：耐える見込み${Math.round(p * 100)}%（耐久＋幸運と、相手の宝具『${np.name}』${np.rank}・${MB.npKind(np)}${MB.guardPenalty(me, np) ? `・マスターをかばう−${Math.round(MB.guardPenalty(me, np) * 100)}%` : ''}）→ ${ok ? `耐えた（被害×${R.endure.okMul}・次のラウンドの攻撃×${R.endure.rally}）` : `耐えきれない（被害×${R.endure.ngMul}）`}` };
+    }
+    case 'dodge': {
+      masterSay(state, me, foe, area, MB.MIE.dodge);
+      const d = MB.dodgeChance(me, np); const ok = rng.chance(d.p); const st = me.servant.combatStats || me.servant.stats || {};
+      return { mul: ok ? R.dodge.okMul : R.dodge.ngMul, result: ok ? MB.RESULT.dodgeOk : MB.RESULT.dodgeNg, detail: `回避：躱す見込み${Math.round(d.p * 100)}%（敏捷${st.agi ?? '?'}・幸運${st.luk ?? '?'}${d.skill ? `・${d.skill}` : ''}と、相手の宝具『${np.name}』${np.rank}・${MB.npKind(np)}${d.guard ? `・マスターをかばう−${Math.round(d.guard * 100)}%` : ''}）→ ${ok ? '躱した（被害0）' : `躱しきれない（被害×${R.dodge.ngMul}）`}` };
+    }
+    case 'sealGuard': {
+      me.seals--; sealMana(state, me); const sb = SB.sealBoost(state, me);
+      log(state, 'narr', `${me.master.name}は令呪を掲げた。${F(MB.sealLine(me, 'guard'))}`, `${SB.sealNote(sb)} ／ 残り${me.seals}画`, { factions: [me.id] });
+      bondChange(state, me, isProud(me.servant) ? BOND.event.sealBoostProud : BOND.event.sealBoost, '令呪による強化', api);
+      used[me.id].seal = true;
+      return { mul: R.sealGuard, result: MB.RESULT.sealGuard, detail: `令呪で耐えさせる：被害×${R.sealGuard}` };
+    }
+    case 'shield': {
+      log(state, 'narr', F(MB.MIE.shield), '見得', fx);
+      const c = MB.shieldChances(state, me, foe); const ok = rng.chance(c.any);
+      const how = ok ? (rng.chance(c.a / Math.max(0.001, c.a + c.b)) ? 'servant' : 'master') : null;
+      const det = `身を挺して前に出る：敵の英霊が手を緩める${Math.round(c.a * 100)}%・敵のマスターが止める${Math.round(c.b * 100)}%（合わせて${Math.round(c.any * 100)}%）→ ${how === 'servant' ? '英霊が手を緩めた' : how === 'master' ? 'マスターが止めた' : '失敗'}`;
+      if (how === 'master') { log(state, 'climax', F(MB.RESULT.shieldMaster), `${det}（宝具は放たれない）`, { ...fx, important: true }); bondChange(state, me, R.shield.bond, '身を挺して前に出た', api); return { cancel: true }; }
+      if (how === 'servant') return { mul: 0, result: MB.RESULT.shieldServant, detail: `${det}（宝具が逸れた・被害0）`, bond: R.shield.bond };
+      return { mul: 1, result: MB.RESULT.shieldNg, detail: det, after: 'shieldNg' };
+    }
+    case 'flee': {
+      masterSay(state, me, foe, area, MB.MIE.flee);
+      const p = misebaFleeChance(state, me);
+      if (rng.chance(p)) {
+        log(state, 'narr', F(MB.RESULT.fleeOk), `退く：見込み${Math.round(p * 100)}% → 成功（宝具が放たれる前に離脱）`, fx);
+        retreat(state, me); if (state._inMelee) used._out = me.id; else { D.pursuit(state, area, me, foe, api); used._end = true; }
+        return { cancel: true };
+      }
+      return { mul: 1, result: MB.RESULT.fleeNg, detail: `退く：見込み${Math.round(p * 100)}% → 失敗（背中に宝具を受ける）` };
+    }
+  }
+  return { mul: 1 };
+}
+/** 見せ場②：霊基が危うい。'end'（退いた）／true（選んだ）／null（出さなかった＝いつもの自動） */
+function* crisisScene(state, area, f, foes, used, canRetreat) {
+  const { rng } = state; const R = MB.MISEBA_RULES; const foe = foes[0] || null;
+  const opts = [];
+  if (f.seals > 0) opts.push(MB.opt('hold'), MB.opt('sealRetreat'));
+  if (f.seals === 3 && !f.gambleUsed) opts.push(MB.opt('gamble'));
+  if (f.selfKnown !== false && foes.some((o) => !state.intel?.[o.id]?.[f.id]?.revealed)) opts.push(MB.opt('name'));
+  opts.push(MB.opt('trust'));
+  if (!f.seals && canRetreat) opts.push(MB.opt('crisisFlee'));
+  const key = yield* MB.ask(state, 'crisis', f, foe, area, opts, api);
+  if (!key) return null;
+  used[f.id].seal = true; // この戦いでは、もう自動の令呪は使わない
+  const fx = { factions: [f.id, ...(foe ? [foe.id] : [])] };
+  const F = (t) => MB.fill(t, state, f, foe, area);
+  switch (key) {
+    case 'hold': {
+      f.seals--; sealMana(state, f); const sb = SB.sealBoost(state, f);
+      const extra = BOND.effect[bondTier(f.bond)].sealHeal || 0;
+      f.sHp = Math.min(f.sMaxHp, f.sHp + COMBAT.seal.boostHeal + extra);
+      log(state, 'narr', `${f.master.name}は令呪を掲げた。${F(MB.sealLine(f, 'hold'))}`, `${SB.sealNote(sb)}・霊基+${COMBAT.seal.boostHeal}${extra ? `+絆${extra}` : ''} ／ 残り${f.seals}画`, { factions: [f.id] });
+      log(state, 'narr', F(MB.RESULT.hold), '', fx);
+      bondChange(state, f, isProud(f.servant) ? BOND.event.sealBoostProud : BOND.event.sealBoost, '令呪による強化', api);
+      return true;
+    }
+    case 'sealRetreat': {
+      f.seals--; sealMana(state, f);
+      log(state, 'narr', `${f.master.name}は令呪を掲げた。${F(MB.sealLine(f, 'retreat'))}`, `令呪（撤退） ／ 残り${f.seals}画`, { factions: [f.id] });
+      log(state, 'narr', F(MB.RESULT.sealRetreat), '', fx);
+      bondChange(state, f, isProud(f.servant) ? BOND.event.sealRetreatProud : BOND.event.sealRetreat, isProud(f.servant) ? '令呪で撤退させられた屈辱' : '令呪で救われた', api);
+      retreat(state, f); if (!state._inMelee && foe) D.pursuit(state, area, f, foe, api);
+      return 'end';
+    }
+    case 'gamble': {
+      f.gambleUsed = true; f.seals = 0; sealMana(state, f, SEAL_MANA * 3);
+      log(state, 'narr', `${F(MB.MIE.gambleLead)}${F(MB.sealLine(f, 'gamble'))}`, '令呪三画の大博打（令呪は0に）', { factions: [f.id], important: true });
+      f.sHp = f.sMaxHp; SB.sealBoost(state, f); const sb = SB.sealBoost(state, f);
+      if (f.servant.noblePhantasms?.length) { f.forceNP = true; used[f.id].np = false; }
+      log(state, 'climax', F(MB.RESULT.gamble), `霊基が全部戻る・宝具をもう一度（魔力不要）・${SB.sealNote(sb)}`, { ...fx, important: true });
+      log(state, 'narr', F(MB.RESULT.gambleBond), '', { factions: [f.id] });
+      bondChange(state, f, R.gamble.bond, 'すべての令呪を賭けてくれた', api);
+      return true;
+    }
+    case 'name': {
+      log(state, 'narr', F(MB.MIE.name), '見得', { factions: [f.id], important: true });
+      for (const o of foes) if (o.alive) intelEvent(state, o, f, 'declare', { full: true, inPerson: true }); // 真名は相手に知られる
+      const p = MB.nameChance(f); const ok = rng.chance(p);
+      if (ok) {
+        servantReply(state, f, 'name');
+        const sb = SB.sealBoost(state, f); MB.setStand(state, f, 1, '真名を叫ぶ');
+        log(state, 'narr', `${S(f)}の霊基に、名の重みが満ちていく。`, `真名を叫ぶ：見込み${Math.round(p * 100)}% → 成功（令呪なしの強化：${SB.sealNote(sb).replace(/^令呪の強化/, '')}・この戦いで一度だけ踏みとどまる）`, fx);
+      } else {
+        for (const o of foes) MB.setRoundMul(state, o, R.name.foeMul, '勢いづく');
+        log(state, 'narr', F(MB.RESULT.nameNg), `真名を叫ぶ：見込み${Math.round(p * 100)}% → 失敗（次のラウンドの相手の攻撃×${R.name.foeMul}）`, fx);
+      }
+      return true;
+    }
+    case 'trust': {
+      log(state, 'narr', F(MB.MIE.trust), '見得', { factions: [f.id] });
+      servantReply(state, f, 'trust');
+      MB.setRoundMul(state, f, R.trust.mul, '奮い立つ');
+      const p = R.trust.endure[bondTier(f.bond)] || 0; MB.setStand(state, f, p, '信じて任せる');
+      bondChange(state, f, R.trust.bond, '令呪に頼らず信じてくれた', api);
+      log(state, 'system', `英霊を信じて任せる：次のラウンドの攻撃×${R.trust.mul}・霊基が尽きた時に踏みとどまる見込み${Math.round(p * 100)}%`, '', { factions: [f.id], flavor: true });
+      return true;
+    }
+    case 'crisisFlee': {
+      masterSay(state, f, foe, area, MB.MIE.flee);
+      const p = misebaFleeChance(state, f);
+      if (rng.chance(p)) { narrate(state, 'retreat', ctxOf(state, area), varsOf(state, f, foe, area), `退く：見込み${Math.round(p * 100)}% → 成功`, { factions: [f.id] }); retreat(state, f); if (!state._inMelee && foe) D.pursuit(state, area, f, foe, api); return 'end'; }
+      log(state, 'narr', foe ? `逃げ切れなかった。${S(foe)}が行く手を塞ぐ。` : '逃げ切れなかった。', `退く：見込み${Math.round(p * 100)}% → 失敗`, fx);
+      return true;
+    }
+  }
+  return true;
+}
+
 
 /** 撤退：路地・地下道など逃げやすい道が選ばれやすい */
 function retreat(state, f) {
@@ -1518,7 +1761,7 @@ function retreat(state, f) {
   f.location = n || f.location;
 }
 
-function servantAction(state, area, atk, def, used, rel, isAmbush) {
+function* servantAction(state, area, atk, def, used, rel, isAmbush, opt = {}) { // opt.forceNP：宝具の激突で押し勝った側の宝具（必ず撃つ・npMul を掛ける・見せ場は出さない）
   const { rng } = state;
   const vars = varsOf(state, atk, def, area);
   const ctx = ctxOf(state, area, { cls: atk.servant.class, ...relCtx(rel) });
@@ -1526,7 +1769,7 @@ function servantAction(state, area, atk, def, used, rel, isAmbush) {
   // マスター狙い
   const hs = SIG.humanSlayer(atk); // 生身の人間への特攻
   const tm = r2((COMBAT.servantTargetsMasterBase + (atk.servant.class === 'アサシン' ? 0.08 : 0) + (atk.policy === '暗躍' ? 0.05 : 0) + (isAmbush ? 0.05 : 0)) * hs);
-  if (def.masterAlive && rng.chance(tm)) {
+  if (!opt.forceNP && def.masterAlive && rng.chance(tm)) {
     narrate(state, 'masterTargeted', ctx, vars, `マスター狙い確率 ${r2(tm)}`, { factions: [atk.id, def.id] });
     const surv = r2(Math.min(0.95, humanSurviveChance(def.master, { terrainMatch: terrainMatch(def, area), guarded: !isAmbush }) / hs + SIG.dangerSense(def, atk) + ART.artEvade(def.master))); // 戦闘術の身のこなし // 窮地の智啓：マスターの危機にも幸運を呼び込む
     if (SF.oathNonlethal(state, area) || rng.chance(surv)) { // 誓約「殺さない」の場では、マスターも死なない
@@ -1555,7 +1798,7 @@ function servantAction(state, area, atk, def, used, rel, isAmbush) {
   const perf = manaPerf(atk); // 魔力の充足度
   const away = atk.location !== atk.home;
   const cls = classMod(atk, 'atk') * (1 + (atk.trainBonus || 0)); // クラスの得意不得意・修行の成果
-  const boost = r2(used[atk.id].boost * bondMul * frelMul * coopMul(state, atk, def) * duel * perf.mul * cls * D.combatMul(state, atk, def, area)); // 地の利・陣地・戦意・別行動 // 共闘の標的には上乗せ
+  const boost = r2(used[atk.id].boost * MB.roundMul(state, atk) * bondMul * frelMul * coopMul(state, atk, def) * duel * perf.mul * cls * D.combatMul(state, atk, def, area)); // 地の利・陣地・戦意・別行動 // 共闘の標的には上乗せ
   const npMods = revealMods(state, atk, def, true);
   const hitMods = revealMods(state, atk, def, false);
 
@@ -1563,11 +1806,14 @@ function servantAction(state, area, atk, def, used, rel, isAmbush) {
   const npChance = (D.tacticOf(state, atk).np || 1) * (COMBAT.npUseChanceBase * (state.phase === 'night' ? 1 : 0.5) * (rel.type === '敬意' ? 0.6 : rel.type === '義兄弟' ? 0.4 : 1) + (atkR < 0.5 ? 0.35 : 0))
     * (atk.masterAlive && atk.selfKnown === false ? SUMMON.unknownNpMul : 1); // 真名を知らないマスターは、宝具の支援に踏み切れない
   const ordered = !atk.forceNP && D.npOrdered(state, atk); // 主の命令による真名解放
-  const pk = INF.npUsable(atk) && SIG.beastNpOk(state, atk) && !TN.turnNpSealed(atk) ? SF.pickNP(state, atk, def, ordered || atk.forceNP) : { np: null, trump: false }; // 鞍替えの宝具は戦闘で使わない // 宝具が複数なら、ふだんは1つ目・いざという時は奥の手
+  const pk = opt.forceNP ? { np: opt.forceNP, trump: !!opt.trump } : INF.npUsable(atk) && SIG.beastNpOk(state, atk) && !TN.turnNpSealed(atk) ? SF.pickNP(state, atk, def, ordered || atk.forceNP) : { np: null, trump: false }; // 鞍替えの宝具は戦闘で使わない // 宝具が複数なら、ふだんは1つ目・いざという時は奥の手
   const np = pk.np;
   const npCost = r2(costs.np * classMod(atk, 'npCost') * (pk.trump ? SF.SKILL_FX.trumpCost : 1) * SIG.npCostMul(atk)); // 宝具の燃費
   const canPay = atk.forceNP || atk.mana + Math.max(0, atk.svMana) >= npCost * 0.8;
-  if (np && (!pol.noNP || ordered) && !used[atk.id].np && canPay && (atk.forceNP || ordered || (D.npAutoAllowed(state, atk, atkR) && defR > 0.3 && rng.chance(npChance)))) {
+  if (opt.forceNP || (np && (!pol.noNP || ordered) && !used[atk.id].np && canPay && (atk.forceNP || ordered || (D.npAutoAllowed(state, atk, atkR) && defR > 0.3 && rng.chance(npChance))))) {
+    // 見せ場①：敵が宝具を構えた（主人公の英霊に向けて）。選んだ一手で、宝具が止まる・逸れる・削られる
+    const mb = !opt.noMiseba && def.id === state.playerId && MB.canAsk(state, def) ? yield* npScene(state, area, atk, def, used, np, npCost) : { mul: 1 };
+    if (mb.cancel) return;
     used[atk.id].np = true; state._npUsed = true;
     D.afterNP(state, atk, area, np, ordered, api);
     if (atk.forceNP) atk.forceNP = false; // 令呪で賄う
@@ -1576,6 +1822,7 @@ function servantAction(state, area, atk, def, used, rel, isAmbush) {
     const kw = r2((/対界/.test(np.type + np.desc) ? 1.6 : /対城/.test(np.type + np.desc) ? 1.35 : /対軍|対陣/.test(np.type + np.desc) ? 1.15 : 1) * D.npContextMul(state, atk, np)); // 種別×使いどころ
     const v = r2(rng.range(...COMBAT.dmgVariance));
     const evade = r2(Math.max(0, def.sc.combat.luck - SIG.unluck(atk)) * 0.03); // 無辜の怪物：相手の幸運が下がる
+    D.npPrelude(state, atk, area, api); // 主人公の英霊：その日の最初の宝具は、溜め → 独白（外連味①）
     say(state, atk, pk.trump && atk.servant.dialogueParts?.共通?.奥の手?.length ? '奥の手' : '宝具', ctx, { np: np.name });
     SIG.beastTransform(state, atk, api); // 獣化の宝具：異形の獣へ（戦いの後に崩壊）
     if (pk.trump) log(state, 'climax', `――奥の手。${S(atk)}が、もうひとつの宝具を解き放つ。`, `奥の手：『${np.name}』（${np.rank}）／ 魔力×${SF.SKILL_FX.trumpCost}`, { factions: [atk.id, def.id], important: true });
@@ -1586,14 +1833,18 @@ function servantAction(state, area, atk, def, used, rel, isAmbush) {
     if (atk._npWide && (area.tags || []).some((t) => /市街地|住宅|商店|繁華/.test(t))) RL.addViolation(state, atk, '被害', api); // 街中で範囲の宝具：一般人への被害（ルーラーの裁定）
     const fm = SF.fieldAtk(state, area, atk) * SF.fieldDef(state, area, def, atk) * SF.unionMul(state, atk).mul * SIG.slayerMul(state, atk, def, used, api) * SIG.crowdMul(state, atk, used, api) * SIG.rideMul(state, atk, area, used, api) * SIG.awakenAtk(atk) * SIG.awakenGuard(def) * SIG.sanguoGuard(used, def) * SIG.concealGuard(state, atk, def) * SIG.forestGuard(state, atk, def) * SIG.avengerMul(state, atk, used, api) * SF.fortGuard(state, def) * SIG.shadowMul(state, atk, def, used, api) * SIG.snakeMul(state, atk, def, used, api) * SIG.monsterMul(atk) * SIG.scholarMul(atk, def) * INF.infilMul(atk); // 巨影・蛇姫の契り・無辜の怪物・蔵知の司書（カッサンドロス）
     const sg = SIG.sanguoNP(state, atk, def, np, used, api); // 劉備の双股剣：虹色の煌めき／臣下の一軍
-    const dmg = evaded ? Math.round(np.value * 2) : Math.max(5, Math.round(np.value * COMBAT.npDmgPerRank * kw * v * lm * pwRatio * boost * npMods.mul * classMod(atk, 'np') * fm * sg * SIG.brokenMul(atk, np) - def.sc.combat.def * 0.3)); // 切り札は壊れた幻想として威力×1.5
+    let dmg = evaded ? Math.round(np.value * 2) : Math.max(5, Math.round(np.value * COMBAT.npDmgPerRank * kw * v * lm * pwRatio * boost * npMods.mul * classMod(atk, 'np') * fm * sg * SIG.brokenMul(atk, np) * SB.sealNpMul(state, atk) - def.sc.combat.def * 0.3)); // 切り札は壊れた幻想として威力×1.5
+    if ((opt.npMul || 1) !== 1 || mb.mul !== 1) dmg = mb.mul === 0 ? 0 : Math.max(1, Math.round(dmg * mb.mul * (opt.npMul || 1))); // 見せ場・宝具の激突
     def.sHp = Math.max(0, def.sHp - dmg);
     SIG.releaseArmor(state, atk, np, api); // 切り札を放つと、装甲が砕けて生身になる（ペルディッカス）
     SF.applyOath(state, area, def, api); // 誓約「殺さない」
     if (!evaded) SIG.applyBleed(state, atk, def, api); // 継続ダメージ
     narrate(state, 'np', ctx, { ...vars, np: np.name },
-      `宝具『${np.name}』(${np.rank}) 与ダメ${dmg}${evaded ? '（幸運で直撃回避）' : ''} = ランク${np.value}×${COMBAT.npDmgPerRank}×種別${kw}×乱数${v}×地形${lm}×PW比${pwRatio}×令呪${boost}${npMods.notes.length ? `×看破${npMods.mul}[${npMods.notes.join(' ')}]` : ''} / 魔力−${npCost}（マスター残${atk.mana}・英霊の蓄え${atk.svMana}）・${perf.label} / ${def.servant.class} 残霊基${def.sHp}`,
-      { factions: [atk.id, def.id] });
+      `宝具『${np.name}』(${np.rank}) 与ダメ${dmg}${evaded ? '（幸運で直撃回避）' : ''} = ランク${np.value}×${COMBAT.npDmgPerRank}×種別${kw}×乱数${v}×地形${lm}×PW比${pwRatio}×補正${boost}${SB.sealLv(state, atk) ? `×令呪${SB.sealNpMul(state, atk)}` : ''}${npMods.notes.length ? `×看破${npMods.mul}[${npMods.notes.join(' ')}]` : ''} / 魔力−${npCost}（マスター残${atk.mana}・英霊の蓄え${atk.svMana}）・${perf.label} / ${def.servant.class} 残霊基${def.sHp}`,
+      { factions: [atk.id, def.id], ...(atk.id === state.playerId ? { cutin: { kind: 'np', np: np.name } } : def.id === state.playerId ? { cutin: { kind: 'np', np: np.name, foe: true } } : {}) }); // 宝具のカットイン：主人公の英霊の宝具と、主人公に向けられた敵の宝具（設定で切れる）
+    if (mb.result) log(state, 'narr', MB.fill(mb.result, state, def, atk, area), mb.detail || '', { factions: [def.id, atk.id] }); // 見せ場の「動」
+    if (mb.after === 'shieldNg') masterHurt(state, area, def, atk);
+    if (mb.bond) bondChange(state, def, mb.bond, '身を挺して前に出た', api);
     // 宝具の片鱗を見た → 大きな手がかり
     intelEvent(state, def, atk, 'np', { inPerson: true });
     return;
@@ -1681,7 +1932,7 @@ function encounterBanter(state, area, a, b) {
   const ca = a.servant.originTags[0]; const cb = b.servant.originTags[0];
   const key = ra && ra === rb && ra !== 'なし' ? 'sameFaith' : ea === eb ? 'sameEra' : ca && cb && ca !== cb ? 'foreign' : 'farEra';
   const tpl = pickTemplate(state.rng, ENCOUNTER_BANTER[key], { religion: ra });
-  if (tpl) log(state, 'speech', `${S(a)}：${render(tpl.t, { era: ea, bOrigin: cb || '異国', '1st': a.servant.tone.firstPerson, end: state.rng.pick(a.servant.tone.endings) })}`, `掛け合い（${{ sameFaith: '同じ信仰', sameEra: '同じ時代', foreign: '異国', farEra: '遠い時代' }[key]}）`, { factions: [a.id, b.id] });
+  if (tpl) log(state, 'speech', `${S(a)}：${render(tpl.t, { era: ea, bOrigin: cb || '異国', '1st': a.servant.tone.firstPerson, end: state.rng.pick(a.servant.tone.endings) })}`, `掛け合い（${{ sameFaith: '同じ信仰', sameEra: '同じ時代', foreign: '異国', farEra: '遠い時代' }[key]}）`, { factions: [a.id, b.id], voice: 'foe' });
 }
 
 // ---------- 召喚・真名の開示・はぐれ・再契約 ----------
@@ -1776,7 +2027,7 @@ function recontract(state, L, sv, compat, p) {
   if (state.intel[L.id][sv.id]) state.intel[L.id][sv.id] = { ...state.intel[L.id][sv.id] };
   Object.assign(L, {
     servant: sv.servant, sc: sv.sc, sHp: sv.sHp, sMaxHp: sv.sMaxHp, alive: true,
-    tags: L.tags.filter((t) => t !== '脱落マスター').concat('再契約'), summon: '再契約',
+    tags: L.tags.filter((t) => t !== '脱落マスター' && t !== '再契約').concat('再契約'), summon: '再契約', // 二度目の再契約で「再契約」が二つ並ばないように
     selfKnown: sv.servant.deduction.nameDeclare === '積極', lastBattleAt: sv.lastBattleAt, loneSince: null,
     know: { fav: [], hate: [], hobby: [], affil: false }, svKnow: { hobby: false, affil: false },
   });
@@ -1843,7 +2094,7 @@ function tryGangUp(state, area, active, allies) {
 /** 脱落の処理（乱戦用） */
 function handleDefeat(state, area, loser, winner) {
   if (!loser.alive) return;
-  if (SIG.awaken(state, loser, api)) return; // 覚醒
+  if (awakenX(state, loser, api)) return; // 覚醒
   if (SF.endure(state, loser, api)) return; // 続行系スキル
   loser.alive = false; winner.record.kills++; loser.killedBy = winner.id;
   const rel = resolveRelation(loser.servant, winner.servant).type;
@@ -1861,11 +2112,12 @@ function handleDefeat(state, area, loser, winner) {
  * 三つ巴以上の乱戦。
  * parts：最初から戦場にいる陣営（最初の2陣営＋乱入者） / arrivals：2ラウンド目に隣から駆けつける陣営
  */
-function resolveMelee(state, area, parts, arrivals, enc) {
+function* resolveMelee(state, area, parts, arrivals, enc) {
   state._inMelee = true; // 宝具の使いどころ（乱戦では範囲宝具が効く）
-  try { return resolveMeleeInner(state, area, parts, arrivals, enc); } finally { state._inMelee = false; }
+  state._fightIds = [...(parts || []), ...(arrivals || [])].map((x) => x?.id).filter(Boolean); // カットイン：主人公と戦っている相手か
+  try { MB.battleOpen(state); return yield* resolveMeleeInner(state, area, parts, arrivals, enc); } finally { SB.sealClear(state); state._inMelee = false; state._fightIds = null; }
 }
-function resolveMeleeInner(state, area, parts, arrivals, enc) {
+function* resolveMeleeInner(state, area, parts, arrivals, enc) {
   const { rng } = state;
   const [a, b] = parts;
   const everyone = [...parts, ...arrivals];
@@ -1903,6 +2155,7 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
   narrate(state, 'meleeOpen', ctxOf(state, area), varsOf(state, a, b, area), `乱戦：${parts.map((f) => f.servant.class).join('・')}${arrivals.length ? ` ＋途中参戦 ${arrivals.map((f) => f.servant.class).join('・')}` : ''}`, fxAll);
 
   const used = Object.fromEntries(everyone.map((f) => [f.id, { np: false, seal: false, boost: morale[f.id] }]));
+  for (const f of everyone) if (f.sealBoost) { const sb = SB.sealBoost(state, f); f.sealBoost = false; log(state, 'narr', `${f.master.name}の令呪の命が、${S(f)}の霊基に満ちている。`, SB.sealNote(sb), { factions: [f.id] }); } // 決断の令呪「全力で戦え」
   const allies = new Set(); const hits = new Set(); const out = new Set(); const last = {};
   const activeNow = () => everyone.filter((f) => present.has(f.id) && !out.has(f.id) && f.alive && f.sHp > 0);
   const staged = LV.meleeStage(state, area, everyone, api); // ライブ②：乱戦を劇場にする（刃を交えずに終わる）
@@ -1910,6 +2163,7 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
   else tryGangUp(state, area, activeNow(), allies);
 
   for (let round = 1; round <= (staged ? 0 : MELEE.rounds); round++) {
+    state._round = round;
     if (round === 2) { arrivals.forEach((y) => { y.location = area.id; intro(y, 'arrive'); }); tryGangUp(state, area, activeNow(), allies); }
     const active = activeNow();
     if (active.length < 2) break;
@@ -1927,19 +2181,27 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
       }
       last[atk.id] = def.id;
       hits.add(pairKey(atk.id, def.id));
-      servantAction(state, area, atk, def, used, resolveRelation(atk.servant, def.servant), false);
+      yield* servantAction(state, area, atk, def, used, resolveRelation(atk.servant, def.servant), false);
+      if (used._out) { out.add(used._out); used._out = null; } // 見せ場①で退いた
       if (def.sHp > 0) masterIntervention(state, area, atk, def, false);
       if (def.sHp <= 0) handleDefeat(state, area, def, atk);
       if (atk.sHp <= 0) handleDefeat(state, area, atk, def);
     }
+    SB.sealTick(state, everyone); // 令呪の強化：残りのラウンドを減らす
     // ラウンド終了：令呪・離脱（乱戦は混乱に紛れて逃げやすい）
     for (const f of activeNow()) {
       const hpR = f.sHp / f.sMaxHp;
+      if (hpR < MB.MISEBA_RULES.crisisHp && f.sHp > 0 && f.id === state.playerId && !state._miseba?.crisis?.[f.id] && MB.canAsk(state, f)) { // 見せ場②
+        state._miseba.crisis[f.id] = true;
+        const r = yield* crisisScene(state, area, f, activeNow().filter((x) => x !== f), used, true);
+        if (r === 'end') { out.add(f.id); continue; }
+        if (r) continue;
+      }
       if (hpR < 0.25 && f.seals > 0 && f.masterAlive && !used[f.id].seal) {
         used[f.id].seal = true; f.seals--; sealMana(state, f);
         if (rng.chance(0.5)) {
-          used[f.id].boost = COMBAT.seal.boostAtkMul; f.sHp = Math.min(f.sMaxHp, f.sHp + COMBAT.seal.boostHeal + (BOND.effect[bondTier(f.bond)].sealHeal || 0));
-          narrate(state, 'seal', ctxOf(state, area), varsOf(state, f, null, area), `令呪(強化) / 残り令呪${f.seals}`, { factions: [f.id] });
+          const sb = SB.sealBoost(state, f); f.sHp = Math.min(f.sMaxHp, f.sHp + COMBAT.seal.boostHeal + (BOND.effect[bondTier(f.bond)].sealHeal || 0));
+          narrate(state, 'seal', ctxOf(state, area), varsOf(state, f, null, area), `${SB.sealNote(sb)}・霊基+${COMBAT.seal.boostHeal} / 残り令呪${f.seals}`, { factions: [f.id] });
           bondChange(state, f, isProud(f.servant) ? BOND.event.sealBoostProud : BOND.event.sealBoost, '令呪による強化', api);
         } else {
           narrate(state, 'sealRetreat', ctxOf(state, area), varsOf(state, f, null, area), `令呪(撤退) / 残り令呪${f.seals}`, { factions: [f.id] });
@@ -1960,6 +2222,7 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
   // 後始末：友好度・絆・手がかり・痕跡
   for (const k of hits) { const [x, y] = k.split('|').map((id) => state.factions.find((f) => f.id === id)); frelAdd(state, x, y, MELEE.frelHit); }
   for (const k of allies) { const [x, y] = k.split('|').map((id) => state.factions.find((f) => f.id === id)); frelAdd(state, x, y, MELEE.frelGangUp); }
+  RL.showFought(state, everyone);
   for (const f of everyone) {
     f.lastBattleAt = state.phaseIndex;
     if (f.alive && f.sHp > 0) bondChange(state, f, BOND.event.battleTogether, '乱戦を共に生き延びた', api);
@@ -1969,6 +2232,7 @@ function resolveMeleeInner(state, area, parts, arrivals, enc) {
   if (!staged) narrate(state, 'meleeEnd', ctxOf(state, area), varsOf(state, a, b, area), `残霊基 ${everyone.map((f) => `${f.servant.class}${f.alive ? Math.round(f.sHp) : '×'}`).join(' ')}`, fxAll);
   SN.battleWatch(state, area, everyone, api); // 見張り中の主人公：乱戦を目撃（横槍は一騎打ちだけ）
   for (const f of everyone) if (SIG.awakenFade(state, f, api)) { releaseLeylines(state, f); becomeLone(state, f); } // 覚醒の代償
+  if (!staged) battleModeHint(state, everyone);
 }
 
 /** 戦闘の近くにいる陣営（見物人）は、剣戟や使い魔で手がかりを得る */

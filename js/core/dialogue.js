@@ -116,9 +116,10 @@ export function freshLine(state, key, list, rng, opt = {}) {
 export function speak(rng, s, situation, ctx = {}, vars = {}, mem = null) { // mem：{ state, key }（固有の台詞を繰り返さない）
   const tone = inferToneTags(s);
   const dp = s.dialogueParts || {};
+  const foe = toFoeSituation(situation) ? s.tone.foe : null; // 敵に向けた場面で、敵への話し方が決まっていれば
   const vv = {
-    '1st': s.tone.firstPerson, '2nd': secondOf(s, rng),
-    end: rng.pick(s.tone.endings), ...vars,
+    '1st': s.tone.firstPerson, '2nd': foe?.secondPerson || secondOf(s, rng),
+    end: rng.pick(foe?.endings || s.tone.endings), ...vars,
   };
   // 関係ごとの固有台詞（dialogue.宿敵.遭遇 など）は、因縁設定で結ばれた相手にだけ使う。
   // タグから推定した「宿敵」（朝廷×反逆者など）の相手に、別の宿敵の名前を呼んでしまわないように
@@ -130,15 +131,22 @@ export function speak(rng, s, situation, ctx = {}, vars = {}, mem = null) { // m
     [Array.isArray(dp[situation]) ? dp[situation] : null, '固有'],
   ];
   for (const [list, src] of tryList) {
-    if (list && list.length) return { text: render(mem ? freshLine(mem.state, mem.key, list, rng, { always: true }) : rng.pick(list), vv), source: src };
+    if (list && list.length) return { text: render(mem ? freshLine(mem.state, mem.key, list, rng, { always: true }) : rng.pick(list), vv), source: src, ...(toFoeSituation(situation) ? { foe: true } : {}) };
   }
   // 汎用の台詞：言葉を話さない英霊（狂気）は、狂気向けの台詞だけ。合うものが無い・汎用台詞を使わない設定なら、仕草に逃がす
   const mute = tone.includes('狂気');
-  const gen = (GENERIC_DIALOGUE[situation] || []).filter((x) => !mute || [].concat(x.when?.tone || []).includes('狂気'));
+  const gen = (GENERIC_DIALOGUE[situation] || []).filter((x) => (!mute || [].concat(x.when?.tone || []).includes('狂気')) && !(ctx.noMaster && /マスター|采配|主よ/.test(x.t))); // 主を失った英霊は、いないマスターに呼びかけない
   const tpl = s.genericLines === false ? null : pickTemplate(rng, gen, { ...ctx, tone });
-  if (tpl) return { text: render(tpl.t, vv), source: `汎用(${tone.join('/') || '標準'})` };
+  if (tpl) {
+    let text = render(tpl.t, vv);
+    if (foe?.secondPerson) text = text.replace(/お前(?!たち|ら)/g, foe.secondPerson); // 汎用の台詞の「お前」を、敵への呼び方に
+    return { text, source: `汎用(${tone.join('/') || '標準'})`, ...(toFoeSituation(situation) ? { foe: true } : {}) };
+  }
   return gestureOf(rng, s, situation, { ...ctx, tone }, vv);
 }
+/** 敵に向けて話す場面（それ以外の「勝利」「真名開示」「再契約」は、マスターに向けて話す） */
+const TO_MASTER_SITUATIONS = new Set(['勝利', '真名開示', '再契約']);
+export const toFoeSituation = (situation) => !TO_MASTER_SITUATIONS.has(situation);
 
 /**
  * 台詞の代わりの仕草（P2）。優先順：英霊の「仕草.<状況>」→「仕草.共通」→ 汎用の仕草（状況別）→ 汎用の仕草（共通）。
@@ -213,6 +221,7 @@ const POLITE_WORDS = [
   [/じゃないか/g, 'ではありませんか'], [/ではないか/g, 'ではありませんか'],
 ];
 const POLITE_ENDS = [
+  [/する$/, 'します'], [/ていろ$/, 'ていてください'], [/てくれ$/, 'てください'], // 先に（「匂いがする」→「すります」にしない）
   [/だったか$/, 'だったのですね'], [/ないか$/, 'ませんか'],
   [/ったな$/, 'ったのですね'], [/([いきしちにひみりぎじびえけせてねへめれ])たな$/, '$1ましたね'], [/のだな$/, 'のですね'],
   [/([わかさたなまらがばうくすつぬふむゆるおこそとのほもよろごぞどぼ])る$/, '$1ります'], [/([いきしちにみりえけせてねめれべげじびぜで])る$/, '$1ます'],
@@ -242,6 +251,7 @@ export function politeLine(q, sv) {
   // 文ごとに、終わりを直す（「。」「！」「？」「…」「――」の前、または最後）
   return t.replace(/([^。！？!?…―」』\s]+?)([。！？!?…―]+|$)/g, (m, body, punc) => {
     if (/ありがとう(ございます)?$|(^|[、。！？…―「\s])(そう|こう|どう|もう|ああ)$/.test(body)) return m; // 「ありがとう」「そう」などは動詞ではない
+    if (/ぬ$/.test(body) && !/死ぬ$/.test(body)) return m; // 古風な打ち消し（「交えぬ」「分からぬ」）は、そのまま
     if (/(だったか|ないか)$/.test(body)) { for (const [re, to] of POLITE_ENDS) if (re.test(body)) return body.replace(re, to) + punc; }
     if (/(です|ます|ません|ました|でした|でしょう|ましょう|ください|ね|よ|わ|か)$/.test(body) && !/(だよ|だね|だわ|ぞよ)$/.test(body)) return m;
     for (const [re, to] of POLITE_ENDS) if (re.test(body)) return body.replace(re, to) + punc;
@@ -256,6 +266,23 @@ export function politeSpeech(text, svOfPolite) {
   if (!text.includes('}}：「')) return text;
   return String(text).replace(/(\{\{S:(F\d+)\}\})：「((?:[^「」]|「[^「」]*」)*)」/g, (m, s, fid, q) => { const sv = svOfPolite(fid); return sv ? `${s}：「${politeLine(q, sv)}」` : m; });
 }
+// ---------- マスターへの話し方が決まっている英霊（「二人称.マスター」「語尾.マスター」） ----------
+// 汎用の台詞はマスターを「お前」「貴様」と呼ぶものが多い。マスターに話す台詞（敵に向けた台詞でないもの）だけ、
+// 呼び方をマスターへの二人称に。マスターへの語尾が丁寧（です・ます・ございます）なら、文の終わりも丁寧に寄せる
+const servesPolitely = (sv) => (sv?.tone?.endings || []).some((e) => /です|ます|ござい/.test(e));
+export function masterLine(q, sv) {
+  const you = sv.tone.secondPerson || 'あなた';
+  let t = q;
+  if (servesPolitely(sv)) t = politeLine(t, { ...sv, tone: { ...sv.tone, secondPerson: you } }).replace(/あなた(?![様方])/g, you);
+  return t.replace(/お前(?!たち|ら)|貴様|てめえ/g, you);
+}
+export function masterSpeech(text, svOfMasterVoice) {
+  if (!text || !text.includes('{{S:')) return text;
+  text = String(text).replace(/(\{\{S:(F\d+)\}\})(は|が)([^「」{}]{0,40})「((?:[^「」]|「[^「」]*」)*)」/g, (m, s, fid, p, mid, q) => { const sv = svOfMasterVoice(fid); return sv ? `${s}${p}${mid}「${masterLine(q, sv)}」` : m; });
+  if (!text.includes('}}：「')) return text;
+  return text.replace(/(\{\{S:(F\d+)\}\})：「((?:[^「」]|「[^「」]*」)*)」/g, (m, s, fid, q) => { const sv = svOfMasterVoice(fid); return sv ? `${s}：「${masterLine(q, sv)}」` : m; });
+}
+export const isMasterVoiceServant = (sv) => !!sv?.tone?.toMaster;
 export const isPoliteServant = (sv) => !!sv && inferToneTags(sv).includes('丁寧') && !inferToneTags(sv).some((t) => ['狂気', '尊大', '武骨', '軽薄'].includes(t));
 export const isBerserkServant = (sv) => !!sv && inferToneTags(sv).includes('狂気') && !/話せる|しゃべれる/.test(String(sv.speech || ''));
 
@@ -283,6 +310,13 @@ export function wishSpeech(sv, rng) {
 
 // ---------- 容姿などの文から、真名の手がかりを外す ----------
 // 「（管仲）」のような、真名や交代人格の名前を含むかっこ書きは取り除く。かっこの外に名前があれば伏せ字にする。
+/** 性別のことば（「女性」「男性」。それ以外・未設定は空）。2026-12-05 感想「キャラクターの性別が分かりづらかった」から、初対面の文・陣営ページに添える */
+export const genderWord = (g) => (/女/.test(g || '') ? '女性' : /男/.test(g || '') ? '男性' : '');
+/** 「（女性・17歳）」のような添え書き。中身が無ければ空 */
+export function whoNote(g, age) {
+  const parts = [genderWord(g), /^\d+$/.test(String(age ?? '').trim()) ? `${String(age).trim()}歳` : ''].filter(Boolean);
+  return parts.length ? `（${parts.join('・')}）` : '';
+}
 export function safeLook(sv, text = sv?.appearance) {
   let t = String(text || '');
   const names = [sv?.name, sv?.persona?.name, ...[].concat(sv?.persona?.先 || [])].filter(Boolean).map(String); // 真名・交代人格の名前（先の人格も）

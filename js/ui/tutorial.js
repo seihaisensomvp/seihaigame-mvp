@@ -31,7 +31,9 @@ export function openTutorial(opt) {
   let step = 'open'; let pick = null; let confirmId = null;
   const lines = (arr) => arr.map((t) => `<p>${esc(t.replace('{name}', opt.masterName || 'マスター'))}</p>`).join('');
   const voice = (inner) => `<div class="tu-voice"><b>天の声</b>${inner}</div>`;
-  const next = (label = '次へ', skip = '') => `<div class="tu-nav">${skip ? `<button class="tu-skip" data-go="${skip}">説明をとばす</button>` : ''}<button class="primary" data-act="next">${label}</button></div>`;
+  // とばすボタンの文：何がとばされるかを書く（2026-12-05 作者の決定：英霊の説明からとばすと、遊び方の基本3つもとばされる）
+  const SKIP_LABEL = { open: '説明をとばす（英霊選びへ）', master: '説明をとばす（英霊選びへ）', lesson: '説明をとばす（遊び方の基本3つも、とばします）', basics: '遊び方の基本をとばす' };
+  const next = (label = '次へ', skip = '') => `<div class="tu-nav">${skip ? `<button class="tu-skip" data-go="${skip}">${SKIP_LABEL[step] || '説明をとばす'}</button>` : ''}<button class="primary" data-act="next">${label}</button></div>`;
   const finish = (difficulty) => {
     box.hidden = true; box.innerHTML = '';
     const chosen = pick || cards[0]?.id || null;
@@ -78,6 +80,40 @@ export function openTutorial(opt) {
   };
   // 3騎がそろわない時（設定テキストを書き換えた時など）は、選ぶ画面をとばす
   if (cards.length < 2) { pick = cards[0]?.id || null; ORDER.splice(ORDER.indexOf('choose'), 2); }
+  box.hidden = false;
+  render();
+}
+
+/**
+ * キャラメイクから始めた初めての人に、遊び方の基本だけを伝える（2026-12-05 感想「最初の一日で、何をすればいいか分からなかった」）
+ *   タイトルの「主人公を作る」から始めると、天の声のチュートリアル（3騎を選ぶ）を通らないため、遊び方の3つが出なかった。
+ *   あいさつ → 遊び方を3つ → （難易度がまだなら）難易度 → 始まる
+ * opt: { diffHtml（難易度のボタンのHTML。空なら難易度は聞かない）, onFinish({ difficulty }) }
+ */
+export function openBasics(opt) {
+  const box = $('tutorial');
+  const lines = (arr) => arr.map((t) => `<p>${esc(t)}</p>`).join('');
+  const voice = (inner) => `<div class="tu-voice"><b>天の声</b>${inner}</div>`;
+  const nav = (label = '次へ') => `<div class="tu-nav"><button class="primary" data-act="next">${esc(label)}</button></div>`;
+  const ORDER = ['open', 'basics', ...(opt.diffHtml ? ['difficulty'] : []), 'go'];
+  let step = 'open'; let diff = null;
+  const render = () => {
+    let html = '';
+    if (step === 'open') html = voice(lines(T.open)) + nav();
+    else if (step === 'basics') html = voice(lines(T.basics)) + nav();
+    else if (step === 'difficulty') html = voice(`<p>${esc(T.difficulty)}</p>`) + `<div class="dec-options tu-diff">${opt.diffHtml}</div>`;
+    else html = voice(`<p class="tu-go">${esc(T.go)}</p>`) + nav('はじめる');
+    box.innerHTML = `<div class="tu-inner">${html}</div>`;
+    box.scrollTop = 0;
+    box.querySelector('.tu-nav .primary')?.focus();
+  };
+  box.onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.diff) { diff = b.dataset.diff; step = 'go'; render(); return; }
+    if (b.dataset.act !== 'next') return;
+    if (step === 'go') { box.hidden = true; box.innerHTML = ''; opt.onFinish({ difficulty: diff }); return; }
+    step = ORDER[ORDER.indexOf(step) + 1]; render();
+  };
   box.hidden = false;
   render();
 }

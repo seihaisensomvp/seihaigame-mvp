@@ -52,7 +52,7 @@ export function ensureDeduction(s, sc) {
   d.revealBonus = { ...INTEL.defaultRevealBonus, ...(d.revealBonus || {}) };
   d.alias ||= `${s.originTags[0] || '異邦'}の${CLASS_KANJI[s.class] || '英霊'}`;
   d.epithet ||= d.alias; // 呼び名（「山伏のキャスター」の「山伏」）
-  d.aura ||= `${s.class}の英霊。${s.tone.styleTags.join('・') || '底の知れない'}気配を纏う`;
+  d.aura ||= `${s.class}の英霊。${s.tone.styleTags.length ? `${s.tone.styleTags.join('・')}。そんな気配を纏う` : '底の知れない気配を纏う'}`; // 「実直気配」にならないように（2026-12-04 作者の指摘）
   d.nameDeclare ||= '通常';
   d.weakTags ||= [];
   d.revealScene ||= [];

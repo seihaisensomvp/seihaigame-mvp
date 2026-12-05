@@ -27,7 +27,7 @@ export const ARCANA_RULES = {
 
 export const ARCANA = [
   { no: 0, id: 'fool', name: '愚者', key: '未完成・はじまり', target: null, excludes: ['devil'],
-    summary: '聖杯そのものが不完全（今は前兆とフラグ state.grail.incomplete。願いへの影響は聖杯の破壊ルート P5 で）',
+    summary: '聖杯そのものが不完全。満ちきらない器では、叶う願いは一つだけ', // 2026-12-05：開発メモ（フラグ名・P5）が図鑑に出ていたので、遊ぶ人向けの文に
     omen: '器はまだ満ちていなかった。それでも、誰もがその杯に手を伸ばした。' },
   { no: 1, id: 'magician', name: '魔術師', key: '技・意志', target: 'npc',
     summary: '1つの陣営のマスターが、魔術協会から送り込まれた精鋭（魔術の練度+1・最大魔力+20・使い魔+1・協会の資料で2陣営の手がかり）',
@@ -73,7 +73,7 @@ export const ARCANA = [
     summary: '毎日、どこか1か所の霊地が1段階弱まる',
     omen: '街の霊地は、日を追うごとに少しずつ痩せていった。' },
   { no: 15, id: 'devil', name: '悪魔', key: '誘惑・束縛', target: null, excludes: ['fool'],
-    summary: '聖杯が汚染されている（state.grail.contaminated。願いの結末が変わる。破壊ルートは P5 で）',
+    summary: '聖杯が汚染されている。願いはねじれた形で叶い、結末が変わる（聖杯を壊す道もある）', // 2026-12-05：同上
     omen: '杯の底には、黒い泥が溜まっていた。' },
   { no: 16, id: 'tower', name: '塔', key: '崩壊・災い', target: 'player',
     summary: '主人公の縁者が狙われる',

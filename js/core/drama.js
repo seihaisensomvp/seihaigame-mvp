@@ -3,9 +3,11 @@
 //   睡眠・成長・監督役との関係・親愛（恋愛／友情）・容姿・プロローグ・エンディング
 //   engine.js から「api」（ログを書く道具一式）を受け取って動く。DOMには触れない。
 // =============================================================
+import * as SB from './sealBoost.js';
+import { sealSpeech } from '../data/miseba.js';
 import * as RL from './ruler.js';
-import { WILL, WILL_TIERS, FIX, FIX_TALK, MDUEL, SPLIT, FIELD, FORT, FAMILIAR, NETWORK, SLEEP, GROWTH, OVREL, AFFECTION, PROLOGUE, ENDINGS, DIFFICULTY, FANS, TUTORIAL, TAKEOVER, TACTICS, FAME, DISCIPLE, DISCIPLE_NEED, MCOMBAT } from '../data/drama.js';
-import { PPD, BOND, OVERSEER, LOCATION_TAG_RULES, POLICIES, COMBAT, STRATEGY } from '../data/rules.js';
+import { WILL, WILL_TIERS, FIX, FIX_TALK, MDUEL, SPLIT, FIELD, FORT, FAMILIAR, NETWORK, SLEEP, GROWTH, OVREL, AFFECTION, PROLOGUE, ENDINGS, DIFFICULTY, FANS, TUTORIAL, TAKEOVER, TACTICS, FAME, DISCIPLE, DISCIPLE_NEED, MCOMBAT, NP_DRAMA } from '../data/drama.js';
+import { PPD, BOND, OVERSEER, LOCATION_TAG_RULES, POLICIES, COMBAT, STRATEGY, ACTIVITY } from '../data/rules.js';
 import { fitsStrategy } from './strategy.js';
 import * as MY from './mystic.js';
 import * as FT from './fate.js';
@@ -24,9 +26,11 @@ import { normalizeMaster } from './parser.js';
 import { computeMaster } from './calc.js';
 import { companionParam, companionActive, fameOf, knowsLegend } from './intel.js';
 import { parseAlign, frelAdd, frelGet, pactOf, bondTier, tierOf, thinkingOf } from './bond.js';
-import { inferToneTags, pickTemplate, render, muteSpeech, isBerserkServant, safeLook, loreSentences } from './dialogue.js';
+import { inferToneTags, pickTemplate, render, muteSpeech, isBerserkServant, safeLook, whoNote, loreSentences, masterSpeech, isMasterVoiceServant, politeSpeech, isPoliteServant } from './dialogue.js';
+// 話し手を後から付けた台詞にも、マスターへの話し方・丁寧な口調の直しを（ふだんは log() の中で行う）
+const voiceFix = (t, f) => politeSpeech(masterSpeech(t, () => (isMasterVoiceServant(f.servant) ? f.servant : null)), () => (isPoliteServant(f.servant) ? f.servant : null));
 import * as WM from './warmth.js';
-import { isMagus, fatiguePenalty, warLoving } from './life.js';
+import { isMagus, fatiguePenalty, fatigueOf, warLoving } from './life.js';
 import { registerDecision, HOOKS, playerOf, bondAtLeast, hasSkill, isGood, isEvil, visibleEnemies, labelOf } from './decisions.js';
 import { shortestPath } from './mapgen.js';
 import * as AR from './arcana.js';
@@ -557,8 +561,8 @@ export function firstSight(state, a, b, api) {
   if (state.seen[o.id]) return;
   state.seen[o.id] = true;
   const lines = [];
-  if (o.alive) lines.push(`${api_S(o)}――${o.servant.appearance ? safeLook(o.servant) : fallbackLook(o.servant)}`); // 真名の手がかりは外す
-  if (o.masterAlive && o.activity !== '睡眠') lines.push(`マスターの${o.master.name}――${o.master.appearance || '人目を避けるような地味な装いで、表情は読めない。'}`);
+  if (o.alive) lines.push(`${api_S(o)}${whoNote(o.servant.gender)}――${o.servant.appearance ? safeLook(o.servant) : fallbackLook(o.servant)}`); // 真名の手がかりは外す
+  if (o.masterAlive && o.activity !== '睡眠') lines.push(`マスターの${o.master.name}${whoNote(o.master.gender, o.master.age)}――${o.master.appearance || '人目を避けるような地味な装いで、表情は読めない。'}`);
   for (const l of lines) api.log(state, 'appear', l, '初対面の印象', { factions: [me.id, o.id] });
 }
 function fallbackLook(s) {
@@ -604,7 +608,7 @@ export function prologue(state, f, api) {
   for (const t of N.arrival) L(t);
   if (f.alive) {
     L(N.firstWords);
-    api.log(state, 'appear', `${api_S(f)}――${f.servant.appearance ? safeLook(f.servant) : fallbackLook(f.servant)}`, '召喚された英霊', { factions: [f.id] });
+    api.log(state, 'appear', `${api_S(f)}${whoNote(f.servant.gender)}――${f.servant.appearance ? safeLook(f.servant) : fallbackLook(f.servant)}`, '召喚された英霊', { factions: [f.id] });
     const fl = summonFirstLine(state, f);
     api.log(state, 'firstline', fl.text, `召喚の第一声（${fl.key}）`, { factions: [f.id] });
   }
@@ -639,7 +643,7 @@ export function chapterHeader(state, api) {
 export function nightThought(state, api) {
   const me = playerOf(state); if (!me?.masterAlive || me.retired || me.activity === '睡眠') return;
   const moods = [];
-  if ((me.fatigue || 0) >= 55) moods.push('tired');
+  if (fatigueOf(me) >= 55) moods.push('tired');
   if (state.lover && charOf(state, state.lover)?.alive) moods.push(state.lover === `S:${me.id}` ? 'loveOwn' : 'love'); // 恋人が自分の英霊なら「敵なのに」ではない
   if (Object.values(me.fix || {}).some((r) => Math.max(r.s || 0, r.m || 0) >= FIX.huntAt)) moods.push('fix');
   if (state.log.slice(-80).some((l) => /脱落/.test(l.detail || ''))) moods.push('loss');
@@ -732,18 +736,55 @@ export function prepHooks(state, api) {
 //   データ「夢: 場面1|場面2|…」があれば順に。無ければ来歴から、名前を含まない文を2つずつ（毎回続きを）
 const DREAM_INTRO = ['{Am}は夢を見た。――それは、{A}が生きた記憶だった。', '眠りの底で、{Am}は誰かの目を通して世界を見ていた。{A}の、遠い日の記憶だ。', 'パスを通じて、{A}の記憶が流れ込んでくる。{Am}は、夢の中でそれを見ていた。'];
 const DREAM_WAKE = ['――目を覚ますと、まだ夜は明けていなかった。胸の奥に、誰かの感情の名残があった。', '目覚めた{Am}の頬が、なぜか濡れていた。', '夢はそこで途切れた。傍らの{A}は、何も言わずにこちらを見ていた。'];
-function dreamScene(state, f, api) {
+function dreamScene(state, f, api, lead = null) {
   const n = f.dreams || 0; const sv = f.servant;
   const fill = (t) => t.replace(/\{Am\}/g, f.master.name).replace(/\{A\}/g, api_S(f));
+  // 夜明けの夢の入り：1つ目は「――」で、いつもの入りの文へ続ける。2つ目はそれだけで入る（作者の決定：2つを交互に）
+  const intro = () => (lead === null ? state.rng.pick(DREAM_INTRO) : SLEEP.dawn.lead[lead].endsWith('――') ? SLEEP.dawn.lead[lead] + state.rng.pick(DREAM_INTRO) : SLEEP.dawn.lead[lead]);
   let scene = sv.dreamScenes?.[n] || '';
   if (!scene) {
     const sents = loreSentences(sv, 12, 110); // 名前・メタ的な文・資料の見出しを除く（dialogue.js）
     const k = n - (sv.dreamScenes?.length || 0);
     scene = sents.length ? sents.slice((k * 2) % sents.length, (k * 2) % sents.length + 2).join('') : '';
   }
-  const text = scene ? `${fill(state.rng.pick(DREAM_INTRO))}⟪L⟫${fill(scene)}⟪/L⟫${fill(state.rng.pick(DREAM_WAKE))}` : null;
-  if (text) api.log(state, 'narr', text, '夢：英霊の記憶（絆+2）', { factions: [f.id], keep: true });
-  else api.emit(state, SLEEP.talk.dream, {}, V(state, api, f), 'narr', '夢：英霊の記憶（絆+2）', { factions: [f.id] });
+  const text = scene ? `${fill(intro())}⟪L⟫${fill(scene)}⟪/L⟫${fill(state.rng.pick(DREAM_WAKE))}` : null;
+  const why = `夢：英霊の記憶（絆+2）${lead === null ? '' : lead === 0 ? '・夜明けの夢' : '・1日の終わりの夢'}`;
+  if (text) api.log(state, 'narr', text, why, { factions: [f.id], keep: true });
+  else { if (lead !== null) api.log(state, 'narr', fill(SLEEP.dawn.lead[lead]), '', { factions: [f.id] }); api.emit(state, SLEEP.talk.dream, {}, V(state, api, f), 'narr', why, { factions: [f.id] }); }
+}
+/** 主人公の英霊の宝具解放の前置き：その日の最初の宝具だけ、溜め → 独白（DESIGN.md 131節・外連味①） */
+export function npPrelude(state, f, area, api) {
+  if (f.id !== state.playerId || !f.alive) return false;
+  if (f.npDramaDay === state.turn) return false; // 2回目からはいつもどおり
+  f.npDramaDay = state.turn;
+  const fill = (t) => t.replace(/\{Am\}/g, f.master.name).replace(/\{A\}/g, api_S(f)).replace(/\{loc\}/g, area?.name || 'その場');
+  const tpl = pickTemplate(state.rng, NP_DRAMA.build, { phase: state.phase });
+  if (tpl) api.log(state, 'narr', fill(tpl.t), '宝具の溜め', { factions: [f.id], npDrama: true });
+  const own = f.servant.npSpeech || [];
+  const tones = inferToneTags(f.servant);
+  const tone = ['狂気', '武骨', '尊大', '軽薄', '丁寧'].find((t) => tones.includes(t)) || '既定';
+  const line = own.length ? state.rng.pick(own) : NP_DRAMA.mono[tone][NP_DRAMA.highTiers.includes(bondTier(f.bond)) ? 'high' : 'low'];
+  const said = /^「/.test(line) ? line : `「${line}」`;
+  api.log(state, 'speech', `${api_S(f)}：${fill(said)}`, own.length ? '宝具の独白（英霊固有）' : `宝具の独白（汎用・${tone}・絆${bondTier(f.bond)}）`, { factions: [f.id], npDrama: true });
+  return true;
+}
+/** 夢を見る（決断「眠る」・夜明け）：場面・絆+2・数える・2回目で英霊が自分の名を思い出す */
+function haveDream(state, f, api, lead = null) {
+  dreamScene(state, f, api, lead);
+  api.bondChange(state, f, 2, '夢で英霊の記憶を見た', api);
+  f.dreams = (f.dreams || 0) + 1; f.dreamJustNow = true; // 次の夜明け・1日の終わりの判定は休み
+  if (f.selfKnown === false && f.dreams >= 2) api.selfReveal(state, f, 'bond');
+}
+/** 夜明け（when='dawn'：朝の始まり）と1日の終わり（when='night'：夜の終わり）の夢。主人公だけ（DESIGN.md 127節） */
+export function dawnDream(state, api, when = 'night') {
+  const f = playerOf(state); const D = SLEEP.dawn;
+  if (!f?.alive || !f.masterAlive || f.retired || f.split || state.over) return;
+  if (f.dreamJustNow) { f.dreamJustNow = false; return; } // 直前に見たので、今回は休み
+  const fought = state.phaseIndex - (f.lastBattleAt ?? -99) < PPD;
+  let p = D.base + (fought ? D.fought : 0) + (D.bond[bondTier(f.bond)] || 0);
+  if (!f.dreams) p = Math.max(p, D.first); // 最初の夢は、絆が浅くても見やすい
+  if (!state.rng.chance(p)) return;
+  haveDream(state, f, api, when === 'dawn' ? 0 : 1);
 }
 /** 時間帯の終わり：睡眠の効果・寝すぎ・戦意の回復・因縁の減衰と決着・恋人の安否・監督役のイベント */
 export function slotEnd(state, SL, api) {
@@ -757,18 +798,14 @@ export function slotEnd(state, SL, api) {
         f.fatigue = Math.max(0, (f.fatigue || 0) - SLEEP.extraRecover);
         f.mHp = Math.min(f.mMaxHp, f.mHp + SLEEP.hpPer);
         willChange(f, WILL.delta.sleep);
-        if (f.alive && rng.chance(SLEEP.dreamChance)) {
-          dreamScene(state, f, api);
-          api.bondChange(state, f, 2, '夢で英霊の記憶を見た', api);
-          f.dreams = (f.dreams || 0) + 1;
-          if (f.selfKnown === false && f.dreams >= 2) api.selfReveal(state, f, 'bond');
-        }
+        if (f.alive && rng.chance(SLEEP.dreamChance)) haveDream(state, f, api);
       }
     }
     // 戦意は平常値へゆっくり戻る
     if (f.will !== undefined && f.willBase !== undefined) f.will += Math.sign(f.willBase - f.will) * Math.min(WILL.delta.drift, Math.abs(f.willBase - f.will));
   }
   if (SL.key === '夜') {
+    dawnDream(state, api, 'night'); // 1日の終わりの夢
     for (const f of state.factions) {
       // 寝すぎ：英霊のつっこみ
       if (f.id === state.playerId && f.alive && f.masterAlive && (f.sleptToday || 0) >= SLEEP.oversleep) {
@@ -810,7 +847,7 @@ export function slotEnd(state, SL, api) {
 // 決断の追加
 // =============================================================
 const V2 = (s, f, api) => V(s, api, f);
-registerDecision({ key: '眠る', cat: '生活', desc: '時間を決めて眠る。眠気が大きく回復し、マスターの生命と戦意も戻る。英霊の記憶を夢に見ることも。寝すぎると英霊に呆れられる',
+registerDecision({ key: '眠る', cat: '生活', desc: '時間を決めて眠る。魔力がよく回復し、マスターの生命と戦意も戻る。英霊の記憶を夢に見ることも。寝すぎると英霊に呆れられる',
   cond: (s, f) => (!f.masterAlive ? { ok: false, hidden: true } : f.sleepPlan > 0 ? { ok: false, reason: 'もう眠る予定だ' } : { ok: true }),
   choose: () => Object.entries(SLEEP.plans).map(([k, p]) => ({ key: k, label: p.label, desc: '' })),
   run: (s, f, api, k) => { f.sleepPlan = SLEEP.plans[k].slots; say(s, api, SLEEP.talk.start, f, V2(s, f, api), 'decision-done', `この先${f.sleepPlan}時間帯は眠る`, { factions: [f.id] }); } }, '仕事を休む');
@@ -821,7 +858,7 @@ registerDecision({ key: '別行動する', cat: '戦略', desc: 'マスターは
 registerDecision({ key: '合流する', cat: '戦略', desc: '別行動をやめ、英霊とマスターが再び一緒に動く',
   cond: (s, f) => (f.split ? { ok: true } : { ok: false, hidden: true }),
   run: (s, f, api) => { f.split = null; say(s, api, SPLIT.talk.join, f, V2(s, f, api), 'decision-done', '合流', { factions: [f.id] }); } }, '拠点を移す');
-registerDecision({ key: '英霊に師事する', cat: '強化', desc: (s, f) => { const st = discipleStance(f.servant); const R = discipleReq(s, f); return `【一度きり】英霊に弟子入りを願い出る（魔力${GROWTH.mana}・眠気${GROWTH.fatigue}）。認められればその場で大きく成長し、以後の修行の効率が大きく上がる。英霊の構え：${st}（${R.label}）${R.bond ? `／ 必要：絆「${R.bond}」以上・主への評価${R.respect}以上${R.eased ? '（状況により緩和）' : ''} ／ 受け入れられる見込み：${Math.round(discipleChance(f, s) * 100)}%` : ''}${R.need.why.length ? ` ／ 英霊の思い：${R.need.why.join('・')}` : ''}`; },
+registerDecision({ key: '英霊に師事する', cat: '強化', desc: (s, f) => { const st = discipleStance(f.servant); const R = discipleReq(s, f); return `【一度きり】英霊に弟子入りを願い出る（魔力${GROWTH.mana}${ACTIVITY.useFatigue ? `・眠気${GROWTH.fatigue}` : ''}）。認められればその場で大きく成長し、以後の修行の効率が大きく上がる。英霊の構え：${st}（${R.label}）${R.bond ? `／ 必要：絆「${R.bond}」以上・主への評価${R.respect}以上${R.eased ? '（状況により緩和）' : ''} ／ 受け入れられる見込み：${Math.round(discipleChance(f, s) * 100)}%` : ''}${R.need.why.length ? ` ／ 英霊の思い：${R.need.why.join('・')}` : ''}`; },
   cond: (s, f) => {
     if (!f.alive || !f.masterAlive) return { ok: false, reason: '英霊がいない' };
     if (f.discipleOf === f.servant.id) return { ok: false, hidden: true };
@@ -883,7 +920,7 @@ registerDecision({ key: '使い魔を放つ', cat: '情報', desc: `選んだエ
     .sort((p, q) => q.seen - p.seen || p.d - q.d).slice(0, 10)
     .map(({ a, d, seen }) => ({ key: a.id, label: `${a.name}${seen ? '（敵の目撃あり）' : ''}`, desc: `距離${d}・${a.tags.join('・')}` })),
   run: (s, f, api, areaId) => sendFamiliar(s, f, areaId, api) });
-registerDecision({ key: '会いに行く', cat: '親愛', desc: '他陣営のマスターや英霊に会いに行き、言葉を交わす。親愛が深まる（眠気+10）。成人同士なら恋愛に発展することも',
+registerDecision({ key: '会いに行く', cat: '親愛', desc: '他陣営のマスターや英霊に会いに行き、言葉を交わす。親愛が深まる。成人同士なら恋愛に発展することも',
   cond: (s, f) => {
     if (!f.masterAlive) return { ok: false, hidden: true };
     if (s.phaseIndex < (f.visitReady || 0)) return { ok: false, reason: '少し間を置こう' };
@@ -977,7 +1014,7 @@ function assassinateOverseer(s, f, api) {
 HOOKS.afterTrain = (s, f, api, mul) => growth(s, f, api, mul);
 HOOKS.overseerOptions = (state, f) => [
   ...(state.overseer.coop === f.id ? [] : [{ key: 'coop', label: '協力を申し出る', desc: '監督役との関係が深まり、毎朝ほかの陣営の動向を教えてもらえる（裏があるかもしれない）' }]),
-  { key: 'cleanup', label: '後始末を手伝う', desc: '眠気+15。いちばん騒がしいエリアの騒乱度−1.5、警告が1つ減り、監督役との関係が深まる' },
+  { key: 'cleanup', label: '後始末を手伝う', desc: 'いちばん騒がしいエリアの騒乱度−1.5、警告が1つ減り、監督役との関係が深まる' },
 ];
 HOOKS.overseerResolve = (state, f, key, api) => {
   const o = state.overseer; o.rel ||= {};
@@ -1080,7 +1117,7 @@ registerChoice('takeover', {
     const mc = computeMaster(m);
     const back = returnCompanionGear(f); // 同行者に預けていた装備は、新しい主（同行者本人）の道具袋へ
     api.emit(state, TAKEOVER.text, {}, { Am: old.name, C: c.name, A: api_S(f) }, 'reveal', `新しいマスター：${c.name}（令呪${TAKEOVER.seals}画）`, { factions: [f.id], important: true });
-    Object.assign(f, { master: m, mc, masterAlive: true, mHp: mc.maxHp, mMaxHp: mc.maxHp, mana: Math.round(mc.manaMax * 0.5), manaMax: mc.manaMax, seals: TAKEOVER.seals, companion: null, fatigue: 30, split: null,
+    Object.assign(f, { master: m, mc, masterAlive: true, mHp: mc.maxHp, mMaxHp: mc.maxHp, mana: Math.round(mc.manaMax * 0.5), manaMax: mc.manaMax, seals: TAKEOVER.seals, companion: null, fatigue: ACTIVITY.useFatigue ? 30 : 0, split: null,
       tags: f.tags.filter((t) => !['はぐれ', 'マスター喪失'].includes(t)) });
     state.takeoverAsked = false;
     if (back.length) api.log(state, 'status', `${c.name}は、預かっていた${back.join('・')}を手に取った。`, '同行者の装備は道具袋に戻った（決断「装備を整える」で身につけられる）', { factions: [f.id] });
@@ -1128,8 +1165,8 @@ export function tacticOf(state, f) {
 export function tacticStart(state, f, used, api) {
   const t = tacticOf(state, f);
   if (t.seal && f.seals > 0) {
-    f.seals--; used[f.id].boost *= COMBAT.seal.boostAtkMul; api.sealMana(state, f);
-    api.log(state, 'narr', `${f.master.name}は令呪を掲げた。「全力で行け――${api_S(f)}！」`, `令呪（強化）：攻撃×${COMBAT.seal.boostAtkMul} ／ 残り${f.seals}画`, { factions: [f.id] });
+    f.seals--; const sb = SB.sealBoost(state, f); api.sealMana(state, f);
+    api.log(state, 'narr', `${f.master.name}は令呪を掲げた。${sealSpeech(f.master, 'boost', api_S(f))}`, `${SB.sealNote(sb)} ／ 残り${f.seals}画`, { factions: [f.id] }); // 言い回しはマスターの性格で
     state.playerTactic = { ...state.playerTactic, key: '全力' };
   }
 }
@@ -1277,17 +1314,18 @@ export function discipleHint(state, api) {
   if (nd.v < DISCIPLE_NEED.lowered) return;
   f.discipleHinted = f.servant.id;
   api.emit(state, DISCIPLE_NEED.hint, { temper: nd.temper }, V(state, api, f), 'speech', `英霊が主を鍛えるべきと感じている：${nd.why.join('・')}（決断「英霊に師事する」の条件が緩む）`, { factions: [f.id] });
-  const last = state.log[state.log.length - 1]; if (last?.text.startsWith('「')) { last.text = muteSpeech(`${api_S(f)}：${last.text}`, () => isBerserkServant(f.servant)); nameStage(state, last, f); } // 誰の台詞か分かるように
+  const last = state.log[state.log.length - 1]; if (last?.text.startsWith('「')) { last.text = voiceFix(muteSpeech(`${api_S(f)}：${last.text}`, () => isBerserkServant(f.servant)), f); nameStage(state, last, f); } // 誰の台詞か分かるように
 }
-/** 修行の出来：調子（眠気・霊基・魔力・戦意）が良いほど良い結果が出やすい */
+/** 修行の出来：調子（霊基・英霊の蓄え・戦意。眠気を使う時は眠気も）が良いほど良い結果が出やすい */
 HOOKS.trainResult = (s, f) => {
-  const q = r2(clamp((1 - (f.fatigue || 0) / 100) * 0.5 + (f.sHp / f.sMaxHp) * 0.2 + Math.min(1, Math.max(0, f.svMana) / (f.svManaMax || 1)) * 0.15 + ((f.will ?? 50) / 100) * 0.15, 0, 1));
+  const hp = f.sHp / f.sMaxHp; const sv = Math.min(1, Math.max(0, f.svMana) / (f.svManaMax || 1)); const wl = (f.will ?? 50) / 100;
+  const q = r2(clamp(ACTIVITY.useFatigue ? (1 - fatigueOf(f) / 100) * 0.5 + hp * 0.2 + sv * 0.15 + wl * 0.15 : hp * 0.35 + sv * 0.3 + wl * 0.35, 0, 1)); // 眠気をなくした分は割り振り直した（DESIGN.md 127節）
   const roll = r2(s.rng.range(0.6, 1.4) * (0.4 + q));
   const R = DISCIPLE.results.find((x) => roll >= x.at);
   const dis = f.discipleOf === f.servant.id; const bonus = dis ? DISCIPLE.stances[discipleStance(f.servant)]?.bonus || 1 : 1;
   const cond = q >= 0.8 ? '万全' : q >= 0.6 ? 'まずまず' : q >= 0.4 ? '疲れ気味' : 'ぼろぼろ';
-  return { key: R.key, mul: R.mul, fatigue: R.fatigue || 0, q, sv: dis ? DISCIPLE.trainServant * bonus : 1, ms: dis ? DISCIPLE.trainMaster * bonus : DISCIPLE.trainMasterNoDisciple,
-    text: `調子：${cond}（眠気${Math.round(f.fatigue || 0)}・霊基${Math.round((f.sHp / f.sMaxHp) * 100)}%・戦意${f.will ?? '-'}）→ 出来：${R.key}（×${R.mul}）` };
+  return { key: R.key, mul: R.mul, fatigue: ACTIVITY.useFatigue ? R.fatigue || 0 : 0, q, sv: dis ? DISCIPLE.trainServant * bonus : 1, ms: dis ? DISCIPLE.trainMaster * bonus : DISCIPLE.trainMasterNoDisciple,
+    text: `調子：${cond}（${ACTIVITY.useFatigue ? `眠気${Math.round(fatigueOf(f))}・` : ''}霊基${Math.round((f.sHp / f.sMaxHp) * 100)}%・戦意${f.will ?? '-'}）→ 出来：${R.key}（×${R.mul}）` };
 };
 HOOKS.trainTalk = (s, f, api, R) => api.emit(s, DISCIPLE.talk.result[R.key], {}, V(s, api, f), 'decision-done', '', { factions: [f.id] });
 
@@ -1346,7 +1384,7 @@ export function npEntrustCheck(state, api) {
   const beast = SIG.isBeastNP(f); // 獣化の宝具：使えば、戦いの後に霊基が崩壊する
   const vv = { ...V(state, api, f), np: np.name, nature: turncoat ? '誰も傷つけず、契約を結ぶ矢だ。戦いには使わない。使い道は、主を失った時の鞍替えと――口裏を合わせての潜入だ' : beast ? '纏えば、獣になる。強くなる。……でも、戦いが終われば、この霊基は崩れて消える。最後の一度きり' : NP_TALK.nature[k] || NP_TALK.nature.default, call: '' };
   api.emit(state, f.selfKnown !== false ? NP_TALK.entrust : NP_TALK.entrustHidden, {}, vv, 'growth', `宝具の使いどころを委ねられた（${k}）。以後、英霊は主の命令か、追い詰められた時にだけ宝具を使う${beast ? '。⚠ この宝具を使うと、戦いの後に英霊の霊基が崩壊する（脱落する）' : ''}`, { factions: [f.id], important: true });
-  const last = state.log[state.log.length - 1]; if (last?.text.startsWith('「')) { last.text = muteSpeech(`${api_S(f)}：${last.text}`, () => isBerserkServant(f.servant)); nameStage(state, last, f); }
+  const last = state.log[state.log.length - 1]; if (last?.text.startsWith('「')) { last.text = voiceFix(muteSpeech(`${api_S(f)}：${last.text}`, () => isBerserkServant(f.servant)), f); nameStage(state, last, f); }
 }
 const NP_TIMING = { 対人: '一騎打ちで威力×1.15（乱戦では×0.9）', 対軍: '乱戦で威力×1.25（一騎打ちでは×0.95）。市街地では騒乱度+0.8', 対城: '乱戦で威力×1.25（一騎打ちでは×0.95）。市街地では騒乱度+1.5', 対界: '乱戦で威力×1.25。市街地では騒乱度+1.5', 支援: '状況を選ばない', default: '' };
 registerDecision({ key: '宝具の真名解放を命じる', cat: '宝具', desc: (s, f) => { const np = npOf(f); if (!np) return '宝具がない'; const k = npKind(np); const nm = f.selfKnown !== false ? `『${np.name}』` : '（真名を明かしていない英霊の切り札）'; return `${SIG.isBeastNP(f) ? '⚠ 使えば、その戦いの後に英霊の霊基が崩壊する（脱落する）。最後の切り札。' : ''}次の戦い（この先1日以内）で、英霊に宝具${nm}を使わせる。魔力${r2(f.sc.mana.costs.np)}前後を使う。種別：${k === 'default' ? '不明' : k} ／ 使いどころ：${NP_TIMING[k] || ''}`; },

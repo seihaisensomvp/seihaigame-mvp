@@ -8,6 +8,7 @@ import { THEORY, analysis } from '../core/guide.js';
 import { labelFor } from '../core/intel.js';
 import { DEX_TAG_NOTES } from '../data/dexTags.js';
 import { ARCANA, ROMAN } from '../data/arcana.js';
+import { ACTIVITY } from '../data/rules.js';
 
 const KEY = 'seihai-records-v1';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -124,7 +125,7 @@ export function guideHtml(state, lastResult) {
   const res = lastResult ? `<div class="card"><h2>振り返り（前回のスコア）</h2><p><b>${lastResult.total}点</b>（${esc(lastResult.diff)}×${lastResult.mul}）</p><ul>${lastResult.parts.map(([k, v]) => `<li>${esc(k)}：${v}</li>`).join('')}</ul>${lastResult.win ? '' : '<p class="hint">勝てなかった時は：序盤は偵察と霊地確保で魔力を貯め、格上の敵（勝てる見込み5割未満）とは戦わずに退き、真名を看破してから挑むと勝率が上がります。</p>'}</div>` : '';
   return `
     <div class="card"><h2>いまの状況（数値で見る）</h2>
-      <dl class="intel-rows"><dt>魔力の持ち</dt><dd>あと約${A.mana >= 9 ? '9日以上' : `${A.mana.toFixed(1)}日`}（英霊の蓄え：${esc(A.perf)}）</dd><dt>眠気</dt><dd>${Math.round(A.fatigue)}（60で寝不足・85で限界）</dd><dt>撤退の成功率</dt><dd>${p(A.retreat)}（敏捷が高いほど逃げやすい）</dd></dl>
+      <dl class="intel-rows"><dt>魔力の持ち</dt><dd>あと約${A.mana >= 9 ? '9日以上' : `${A.mana.toFixed(1)}日`}（英霊の蓄え：${esc(A.perf)}）</dd>${ACTIVITY.useFatigue ? `<dt>眠気</dt><dd>${Math.round(A.fatigue)}（60で寝不足・85で限界）</dd>` : ''}<dt>撤退の成功率</dt><dd>${p(A.retreat)}（敏捷が高いほど逃げやすい）</dd></dl>
       ${!A.f.alive ? '<p class="hint why">英霊がいないため、戦いの見込みは出せません（はぐれサーヴァントとの再契約を探しましょう）。</p>' : ''}
       <div class="table-wrap"><table class="guide-table"><thead><tr><th>敵</th><th>居場所</th><th>正面で勝つ見込み</th><th>奇襲の成功</th><th>判明度</th></tr></thead><tbody>${foes}</tbody></table></div>
       <p class="hint">見込みは目安です。勝つ見込みが5割を切る相手とは、看破や準備が整うまで戦わない方が安全です。</p></div>

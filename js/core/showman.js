@@ -18,6 +18,8 @@ export const SHOW = { praiseBuzz: 3, boredDays: 2, boredFrom: 2, accept: 0.7, re
 const S = (f) => `{{S:${f.id}}}`;
 const isShow = (state) => rulerActive(state) && styleOf(rulerFaction(state)) === '興行';
 const fx = (...fs) => ({ factions: fs.filter(Boolean).map((f) => f.id) });
+/** 興行の告知・成立・決着は町じゅうの見世物：主人公にも見せる（2026-12-05 作者の指摘「成立したか分かりづらい」） */
+const pub = (state, ...fs) => ({ factions: [...new Set([...fs.filter(Boolean).map((f) => f.id), state.playerId])] });
 
 // 派手な戦いは「良い演目」
 RULER_HOOKS.violation = (state, f, kind, api) => {
@@ -71,7 +73,7 @@ function invite(state, R, t, api) {
   const tags = state.map.byId[R.location]?.tags || [];
   const area = !LIVE.theater.notPlaces.some((x) => tags.includes(x)) ? state.map.byId[R.location] : state.rng.pick(state.map.areas.filter((a) => !LIVE.theater.notPlaces.some((x) => a.tags.includes(x))));
   state.ruler.show = { a: t.id, b: opp.id, area: area.id, at: state.phaseIndex, until: state.phaseIndex + PPD, came: {} };
-  api.log(state, 'climax', TXS.invite.replace('{R}', S(R)).replace('{A}', S(t)).replace('{B}', S(opp)).replace('{loc}', area.name), `裁定（興行）：対戦カード ${t.master.name}×${opp.master.name}／場所 ${area.name}／勝った方に令呪+${SHOW.reward}`, { ...fx(R, t, opp), important: true });
+  api.log(state, 'climax', TXS.invite.replace('{R}', S(R)).replace('{A}', S(t)).replace('{B}', S(opp)).replace('{loc}', area.name), `裁定（興行）：対戦カード ${t.master.name}×${opp.master.name}／場所 ${area.name}／勝った方に令呪+${SHOW.reward}（両方が受ければ成立）`, { ...pub(state, R, t, opp), important: true });
   for (const f of [t, opp]) {
     if (f.id === state.playerId) queueDecision(state, { kind: 'showInvite', target: f.id });
     else if (state.rng.chance(SHOW.accept)) come(state, f, api); else refuse(state, f, api);
@@ -80,14 +82,30 @@ function invite(state, R, t, api) {
 function come(state, f, api) {
   const sh = state.ruler.show; if (!sh) return;
   f.location = sh.area; sh.came[f.id] = true;
-  api.log(state, 'narr', TXS.come.replace('{A}', S(f)).replace('{loc}', state.map.byId[sh.area].name), '興行への招待を受けた（会場へ移動）', fx(f));
+  api.log(state, 'narr', TXS.come.replace('{A}', S(f)).replace('{loc}', state.map.byId[sh.area].name), '興行への招待を受けた（会場へ移動）', pub(state, rulerFaction(state), f));
+  cardDecided(state, api);
 }
 function refuse(state, f, api) {
   const R = rulerFaction(state); const sh = state.ruler.show;
   if (sh) sh.came[f.id] = false;
   for (const o of state.factions) if (o.alive && o !== f && o !== R) frelAdd(state, o, f, SHOW.refuseFrel);
   const lv = liveOf(R); lv.buzz = Math.min(LIVE.buzzMax, lv.buzz + SHOW.refuseBuzz);
-  api.log(state, 'narr', TXS.refuse.replace('{R}', S(R)).replace('{A}', S(f)), `興行への招待を断った：ほかの陣営からの友好度${SHOW.refuseFrel}`, fx(R, f));
+  api.log(state, 'narr', TXS.refuse.replace('{R}', S(R)).replace('{A}', S(f)), `興行への招待を断った：ほかの陣営からの友好度${SHOW.refuseFrel}`, pub(state, R, f));
+  cardDecided(state, api);
+}
+/** 両方の返事がそろったら、対戦カードの成立・不成立をはっきり告げる。不成立なら興行はそこで終わり */
+function cardDecided(state, api) {
+  const sh = state.ruler?.show; if (!sh || sh.decided) return;
+  const ids = [sh.a, sh.b]; if (ids.some((id) => !(id in sh.came))) return;
+  sh.decided = true;
+  const R = rulerFaction(state); const [A, B] = ids.map((id) => state.factions.find((f) => f.id === id)); const loc = state.map.byId[sh.area].name;
+  if (ids.every((id) => sh.came[id])) {
+    api.log(state, 'climax', TXS.cardOk.replace('{A}', S(A)).replace('{B}', S(B)).replace('{loc}', loc), `興行：対戦カード成立（両陣営が会場の${loc}へ。決着がつけば、勝った方に令呪+${SHOW.reward}）`, { ...pub(state, R, A, B), important: true });
+    return;
+  }
+  const no = [A, B].filter((f) => !sh.came[f.id]);
+  api.log(state, 'narr', TXS.cardNg.replace('{X}', no.map((f) => S(f)).join('と')), `興行：対戦カード不成立（${no.map((f) => f.master.name).join('・')}の陣営が断った）→ 興行は中止`, pub(state, R, A, B));
+  state.ruler.show = null;
 }
 /** 興行の決着 */
 function settleShow(state, R, api) {
@@ -97,16 +115,16 @@ function settleShow(state, R, api) {
   if (A && B) {
     if (!A.alive && A.killedBy === B.id) win = B;
     else if (!B.alive && B.killedBy === A.id) win = A;
-    else if (A.alive && B.alive && A.location === B.location && A.lastBattleAt >= sh.at && B.lastBattleAt >= sh.at && A.lastBattleAt === B.lastBattleAt) win = A.sHp / A.sMaxHp >= B.sHp / B.sMaxHp ? A : B;
+    else if (A.alive && B.alive && sh.fought) win = A.sHp / A.sMaxHp >= B.sHp / B.sMaxHp ? A : B; // 刃を交えた（どちらかが退いても）：霊基の残りで勝者を決める
   }
   if (win) {
     if (win.masterAlive) giveSeals(state, win, SHOW.reward);
     const lv = liveOf(R); lv.buzz = Math.min(LIVE.buzzMax, lv.buzz + SHOW.winBuzz);
-    api.log(state, 'climax', TXS.win.replace('{R}', S(R)).replace('{W}', S(win)), `興行の勝者：${win.master.name}の陣営に令呪+${SHOW.reward}／${R.master.name}の陣営の話題度+${SHOW.winBuzz}`, { ...fx(R, win), important: true });
+    api.log(state, 'climax', TXS.win.replace('{R}', S(R)).replace('{W}', S(win)), `興行の勝者：${win.master.name}の陣営に令呪+${SHOW.reward}／${R.master.name}の陣営の話題度+${SHOW.winBuzz}`, { ...pub(state, R, win, A, B), important: true });
     state.ruler.show = null; return;
   }
   if (state.phaseIndex > sh.until || !A?.alive || !B?.alive) {
-    api.log(state, 'narr', TXS.close.replace('{R}', S(R)), '興行の幕（決着つかず）', fx(R));
+    api.log(state, 'narr', TXS.close.replace('{R}', S(R)), '興行の幕（決着つかず）', pub(state, R, A, B));
     state.ruler.show = null;
   }
 }
@@ -131,5 +149,7 @@ export const TXS = {
   come: '{A}の陣営は、{loc}の大テントへ向かった。迎えの列車の汽笛が、夜に長く響いた。',
   refuse: '{A}の陣営は、招待に応じなかった。{R}は肩をすくめた。「やれやれ、もったいない！ 観客はがっかりですよ」',
   win: '大テントが歓声に揺れた。{R}がシルクハットを掲げる。「勝者、{W}！ 皆さま、盛大な拍手を！」――賞品の令呪が、勝者の手に刻まれた。',
+  cardOk: '――対戦カード成立。{A} 対 {B}。今宵、{loc}の大テントで幕が上がる。',
+  cardNg: '――対戦カードは不成立に終わった。{X}の陣営が招待を断ったのだ。大テントの灯りが、ひとつ、またひとつと消えていく。',
   close: '大テントの幕が下りた。今宵の対戦カードは、決着を見ないまま終わった。{R}は少し残念そうだった。',
 };

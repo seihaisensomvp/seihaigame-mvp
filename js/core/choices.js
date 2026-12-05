@@ -139,6 +139,12 @@ function build(state, d, me) {
       const disp = (t) => (CHOICE_HOOKS.disposition ? CHOICE_HOOKS.disposition(state, me, t) : '中立');
       const DL = { 敵対: '敵対的', 中立: '中立的', 友好: '友好的' };
       for (const t of foes.slice(0, 3)) {
+        // 主を失ったはぐれの英霊：死んだマスターとは話せない（2026-12-05 不具合報告 TADVJ4UJ「暗殺したのに敵が生きているような表示」）
+        if (!t.masterAlive) {
+          opts.push({ key: `fight:${t.id}`, label: `【はぐれ】${name(t)}を討つ`, desc: '主を失った英霊。魔力の供給がなく、放っておいてもいずれ消える' });
+          if (canAmbush) opts.push({ key: `ambush:${t.id}`, label: `【はぐれ】${name(t)}に奇襲を仕掛ける`, desc: '先手を取り、最初の一撃が重くなる' });
+          continue;
+        }
         const dp = disp(t); const tag = `【${DL[dp]}】`;
         const ambush = canAmbush ? { key: `ambush:${t.id}`, label: `${tag}${name(t)}に${dp === '友好' ? '不意を突いて襲いかかる' : '奇襲を仕掛ける'}`, desc: `先手を取り、最初の一撃が重くなる${dp === '友好' ? '（信頼を裏切る。友好度が大きく下がる）' : ''} ／ 奇襲の成否：${CHOICE_HOOKS.ambushOdds ? CHOICE_HOOKS.ambushOdds(state, me, t) : '?'}` } : null;
         const duel = !me.split && !t.split && t.masterAlive && t.activity === '戦争' ? { key: `master:${t.id}`, label: `${tag}${t.master.name}にマスター戦を挑む`, desc: '英霊同士が牽制し合う間に、マスター同士で決着をつける（自分の生命を賭ける）' } : null;
@@ -160,7 +166,7 @@ function build(state, d, me) {
       }
       opts.push({ key: 'avoid', label: '接触を避けて離れる', desc: '素早さ次第で逃げ切れる。失敗すると追いつかれる' });
       opts.push({ key: 'watch', label: '様子を見る', desc: '成り行きに任せる（いつも通りの判定）' });
-      return { title: `${state.map.byId[me.location].name}に敵の気配`, text: `${foes.map((t) => `${name(t)}（${t.master.name}・${DL[disp(t)]}）`).join('、')}が同じ場所にいる。どうする？`, options: opts };
+      return { title: `${state.map.byId[me.location].name}に敵の気配`, text: `${foes.map((t) => (t.masterAlive ? `${name(t)}（${t.master.name}・${DL[disp(t)]}）` : `${name(t)}（主を失ったはぐれ）`)).join('、')}が同じ場所にいる。どうする？`, options: opts };
     }
     case 'summonTalk': {
       if (!me?.alive || !me.masterAlive) return null;

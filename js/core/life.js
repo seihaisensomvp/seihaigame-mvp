@@ -16,9 +16,12 @@ export const isMagus = (m) => m.magecraft && !/^なし/.test(m.magecraft) && (m.
 /** 仕事や学校など、日常生活があるか */
 export const hasDailyLife = (m) => !!m.dailyLife && m.dailyLife !== 'なし';
 
+/** 眠気（眠気の仕組みを切っている時は常に0。DESIGN.md 127節） */
+export const fatigueOf = (f) => (ACTIVITY.useFatigue ? f.fatigue || 0 : 0);
+
 /** 寝不足のペナルティ（無ければ全部1） */
 export function fatiguePenalty(f) {
-  const fat = f.fatigue || 0;
+  const fat = fatigueOf(f);
   return ACTIVITY.penalty.find((p) => fat >= p.at) || { label: null, insight: 1, regen: 1, master: 1, ambushDef: 0 };
 }
 
@@ -36,7 +39,7 @@ export function decideActivity(state, f, input = {}) {
   const m = f.master; const slot = SLOTS[state.slotIdx || 0].key;
   const me = f.id === state.playerId;
   const mode = me ? (input.playerLife || '自動') : (m.origin === '巻き込まれ' || m.keepDaily ? '日常優先' : '自動');
-  const fat = f.fatigue || 0;
+  const fat = fatigueOf(f);
   const daily = hasDailyLife(m) && !f.dailyOff;
   let act = '戦争';
   if (fat >= ACTIVITY.collapseAt || f.sleepPlan > 0) act = '睡眠'; // 決断「眠る」
@@ -58,12 +61,12 @@ export function endOfSlot(state, SL, api) {
     const before = f.fatigue || 0;
     const d = f.activity === '睡眠' ? ACTIVITY.fatigueSleep : f.activity === '日常' ? ACTIVITY.fatigueDaily : (isMagus(f.master) ? ACTIVITY.fatigueAwakeMagus : ACTIVITY.fatigueAwake);
     const kokoro = d > 0 ? 1 - ((f.master.sheet?.params?.心 ?? 3) - 3) * 0.08 : 1; // 心が強いほど疲れにくい（マスク）
-    f.fatigue = Math.max(0, Math.min(100, before + d * kokoro));
+    f.fatigue = ACTIVITY.useFatigue ? Math.max(0, Math.min(100, before + d * kokoro)) : 0; // 眠気を切っている時は、決断などで足された分も毎回0に戻す
     if (f.activity === '日常') f.neglectToday = (f.neglectToday || 0) + ACTIVITY.neglectPerDaily;
     const me = f.id === state.playerId;
     const vars = { Am: f.master.name, A: api.S(f), job: f.master.dailyLife || '日常' };
-    if (me && f.activity === '睡眠') api.emit(state, LIFE_TALK.sleep, { slot: SL.key }, vars, 'life', `眠気 ${before}→${f.fatigue}`, { factions: [f.id], flavor: true });
-    if (me && f.activity === '日常') api.emit(state, LIFE_TALK.daily, { slot: SL.key }, vars, 'life', `日常生活（${f.master.dailyLife}）／ 眠気 ${before}→${f.fatigue}`, { factions: [f.id], flavor: true });
+    if (me && f.activity === '睡眠') api.emit(state, LIFE_TALK.sleep, { slot: SL.key }, vars, 'life', ACTIVITY.useFatigue ? `眠気 ${before}→${f.fatigue}` : '', { factions: [f.id], flavor: true });
+    if (me && f.activity === '日常') api.emit(state, LIFE_TALK.daily, { slot: SL.key }, vars, 'life', `日常生活（${f.master.dailyLife}）${ACTIVITY.useFatigue ? `／ 眠気 ${before}→${f.fatigue}` : ''}`, { factions: [f.id], flavor: true });
     const pen = fatiguePenalty(f);
     if (me && pen.label && f.activity !== '睡眠' && (fatiguePenalty({ fatigue: before }).label !== pen.label)) {
       api.emit(state, LIFE_TALK.tired[pen.label], {}, vars, 'life', `眠気${f.fatigue}：推理×${pen.insight}・魔力回復×${pen.regen}・マスターの立ち回り×${pen.master}`, { factions: [f.id] });

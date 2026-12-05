@@ -6,6 +6,7 @@ import { FATE_ARC, SEALED, AWAKEN } from '../data/fate.js';
 import { ELEMENTS, ORIGINS, term } from '../data/mystic.js';
 import { frelAdd, frelGet } from './bond.js';
 import { raceOf } from '../data/race.js';
+import { ACTIVITY } from '../data/rules.js';
 
 export const FATE_HOOK = { addFix: null, giveItem: null };
 const giveItem = (...a) => FATE_HOOK.giveItem?.(...a);
@@ -59,7 +60,7 @@ function applyFx(f, fx) {
   if (!fx) return [];
   const out = [];
   if (fx.will) { f.will = Math.max(0, Math.min(100, (f.will ?? 50) + fx.will)); out.push(`戦意${fx.will > 0 ? '+' : ''}${fx.will}`); }
-  if (fx.fatigue) { f.fatigue = Math.min(100, (f.fatigue || 0) + fx.fatigue); out.push(`眠気+${fx.fatigue}`); }
+  if (fx.fatigue && ACTIVITY.useFatigue) { f.fatigue = Math.min(100, (f.fatigue || 0) + fx.fatigue); out.push(`眠気+${fx.fatigue}`); }
   if (fx.money) { f.money = (f.money || 0) + fx.money; out.push(`所持金${fx.money > 0 ? '+' : ''}${fx.money.toLocaleString()}円`); }
   return out;
 }

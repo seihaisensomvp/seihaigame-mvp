@@ -56,7 +56,7 @@ export function personaSwitch(state, f, api) {
   f.sHp = Math.max(1, Math.round(f.sMaxHp * num(P.霊基, 0.5)));
   void one(P.先); // 先の人格の名前は、真名の手がかりになるので文には出さない
   const look = one(P.容姿);
-  api.log(state, 'climax', `表に立っていた人格の意識が途切れる。――その瞬間、同じ霊基の奥で、もう一人が目を開いた。${look ? `面差しが変わる。${look}が、そこに立っていた。` : ''}${S(f)}は倒れない。`, `交代人格：もう一人の人格に交代（霊基 0→${f.sHp}）。一度だけ`, { factions: [f.id], important: true });
+  api.log(state, 'climax', `表に立っていた人格の意識が途切れる。――その瞬間、同じ霊基の奥で、もう一人が目を開いた。${look ? `面差しが変わる。${look}が、そこに立っていた。` : ''}${S(f)}は倒れない。`, `交代人格：もう一人の人格に交代（霊基 0→${f.sHp}）。一度だけ`, { factions: [f.id], important: true, ...(api.cutin?.(state, f, 'endure', '交代人格', f.id === state.playerId ? '――もう一人が、目を開く' : '――敵の英霊の奥で、もう一人が目を開く') || {}) });
   const line = pick(state, P.台詞);
   if (line) api.log(state, 'speech', `${S(f)}：${line}`, '交代した人格', { factions: [f.id] });
   return true;
@@ -75,7 +75,7 @@ export function awaken(state, f, api, used) {
   // 倒れた → はずだった → 立ち上がる、の順に見せる（踏みとどまったことが分かるように）
   api.log(state, 'climax', `致命の一撃が、${S(f)}の霊基を砕いた。膝が落ち、輪郭がほどけていく。――英霊は、ここで消える。……はずだった。`, `霊基 0（脱落するはずだった）`, { factions: [f.id], important: true });
   api.log(state, 'climax', line ? `${S(f)}：${line}` : `――光が、${S(f)}の砕けた霊基を繋ぎ止めた。『${A.name}』。英霊は、その真価を現す。`,
-    `覚醒『${A.name}』：霊基 0→${f.sHp}で踏みとどまった／攻撃×${mul}・宝具をもう一度（魔力不要）・受けるダメージ×${SIG.awakenGuard}${noFade(f) ? '' : '／この戦いの後に消滅する'}`, { factions: [f.id], important: true });
+    `覚醒『${A.name}』：霊基 0→${f.sHp}で踏みとどまった／攻撃×${mul}・宝具をもう一度（魔力不要）・受けるダメージ×${SIG.awakenGuard}${noFade(f) ? '' : '／この戦いの後に消滅する'}`, { factions: [f.id], important: true, ...(api.cutin?.(state, f, 'endure', A.name, f.id === state.playerId ? '――英霊は、その真価を現す' : '――敵の英霊が、真価を現す') || {}) });
   return true;
 }
 /** 覚醒.条件: 転機 … 転機の効果「覚醒:使える」（turn.js が f.turn.awakenOpen を立てる）を得るまでは覚醒しない */

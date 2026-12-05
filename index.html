@@ -38,6 +38,7 @@
       <span class="tab-menu-wrap">
         <button class="tab tab-menu" id="btnTabMenu" aria-haspopup="true" aria-expanded="false" aria-label="そのほかの画面">≡</button>
         <span id="tabMenu" class="tab-menu-list" role="menu" hidden>
+          <button role="menuitem" data-go="title">タイトルに戻る</button>
           <button role="menuitem" data-go="help">使い方</button>
           <button role="menuitem" data-go="about">このゲームについて</button>
           <button role="menuitem" data-go="post">サーヴァントを投稿</button>
@@ -145,7 +146,7 @@
           </label>
           <label class="hud-field" for="lifeSelect">生活<span class="qm-slot" data-q="生活"></span>
             <select id="lifeSelect">
-              <option value="自動">自動（眠気と日常に合わせる）</option>
+              <option value="自動">自動（日常生活に合わせる）</option>
               <option value="専念">聖杯戦争に専念する</option>
               <option value="日常優先">日常生活を優先する</option>
             </select>
@@ -254,6 +255,8 @@
           <label class="toggle"><input type="checkbox" id="optSpoiler"> 他陣営も表示（主人公が知り得ないログ・位置・状態）</label>
           <label class="toggle"><input type="checkbox" id="optPauseSlot"> 時間帯の終わりで再生を止める（方針・決断の確認用）</label>
           <label class="toggle"><input type="checkbox" id="optGlossary"> 用語の横に「？」を表示する</label>
+          <label class="toggle"><input type="checkbox" id="optMiseba"> 戦いの勝負どころで選ぶ（敵が宝具を構えた・霊基が危うい時に止まって、どうするかを選ぶ。1戦に2回まで。切ると自動で進みます）</label>
+          <label class="toggle"><input type="checkbox" id="optCutin"> 宝具・令呪・踏みとどまりの場面で、文字を大きく出す（主人公の陣営と、戦っている敵。カットイン・お試し中）</label>
           <label class="toggle"><input type="checkbox" id="optAutoDecide"> 一括進行中の選択は自動で選ぶ（最初の選択肢）</label>
           <label class="toggle"><input type="checkbox" id="optQuietFull"> 静かな時間帯も全文を表示（ふだんは1行の要約にまとめる）</label>
         </div>
@@ -410,7 +413,7 @@
       <p class="hint">記録はこのブラウザの中にだけ保存されます。オートセーブは時間帯の区切りごとに自動で上書きされます。</p>
       <div id="saveSlots" class="save-slots"></div>
       <p id="saveMsg" class="save-msg" role="status"></p>
-      <div class="pairing-btns"><button id="btnFbOpen" class="primary">感想を送る</button><button id="btnBugOpen">不具合を報告する</button><button id="btnSaveClose">閉じる</button></div>
+      <div class="pairing-btns"><button id="btnFbOpen" class="primary">感想を送る</button><button id="btnBugOpen">不具合を報告する</button><button id="btnToTitle">タイトルに戻る</button><button id="btnSaveClose">閉じる</button></div>
     </div>
   </div>
 
@@ -479,6 +482,8 @@
 
   <!-- 天の声のチュートリアル（初めて遊ぶ時だけ。js/ui/tutorial.js） -->
   <div id="tutorial" class="tutorial" hidden role="dialog" aria-modal="true" aria-label="天の声"></div>
+  <!-- 主人公の宝具のカットイン（試し。設定で切れる） -->
+  <div id="cutin" class="cutin" hidden aria-hidden="true"><div class="cutin-band"><div class="cutin-np"></div><div class="cutin-sub" hidden></div></div></div>
 
   <!-- キャラメイク（専用画面） -->
   <div id="charmake" class="charmake" hidden></div>

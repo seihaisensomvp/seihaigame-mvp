@@ -22,6 +22,7 @@ function text() {
     const result = s.over ? (s.winner === s.playerId ? '勝利' : me?.alive ? '敗北（英霊は生き残った）' : '敗北') : '途中';
     L.push(`シード：${s.seed} ／ 難易度：${s.config?.difficulty || '普通'} ／ 第${s.turn}日まで ／ 結果：${result}`);
     L.push(`主人公の英霊：${me?.servant?.class || '-'}（${me?.servant?.deduction?.alias || '-'}・${me?.servant?.id || '-'}） ／ 設定テキスト：${H.isSampleData() ? '標準のまま' : '変更あり'}`);
+    if (H.startKind) L.push(`始め方：${H.startKind()}`);
   } else L.push('ゲーム未開始');
   return L.join('\n');
 }

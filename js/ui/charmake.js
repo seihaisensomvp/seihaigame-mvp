@@ -3,7 +3,7 @@
 //   左（スマホでは上）に「いまの手順とダイス」、右（下）に「キャラシート」。
 // =============================================================
 import * as CM from '../core/charmake.js';
-import { PARAMS, EXTRA_ROLES, FATES, PERKS, BIG5 } from '../data/masterSheet.js';
+import { PARAMS, EXTRA_ROLES, FATES, PERKS } from '../data/masterSheet.js';
 import { VOICE, VOICE_RESULT } from '../data/charmakeText.js';
 import { ELEMENTS, MAGECRAFT_FX, ORIGINS, ABILITIES, term } from '../data/mystic.js';
 import { RACES } from '../data/race.js';
@@ -123,14 +123,14 @@ function stepBody() {
       <div class="cm-rolls">${diceBtn('fate', '運命を振る（1d16＋追加ダイス）', !D.fate)}</div>
       ${D.fate ? `<div class="cm-big one"><div><small>運命</small><b class="dv">${esc(D.fate)}</b><em>${esc((D.fateDetail || []).join('・'))}</em></div></div><p class="cm-note">${esc(FATES[D.fate].note)}</p>` : ''}`;
     case '内面': return `
-      <p class="cm-flavor">心のかたち。性格の5因子、類型、求めるもの、苦手なもの。</p>
+      <p class="cm-flavor">心のかたち。類型、求めるもの、苦手なもの――そして、本人も知らない心の癖。</p>
       <div class="cm-rolls">${diceBtn('inner', '内面を振る', !Object.keys(D.big5).length)}</div>
       ${Object.keys(D.big5).length ? `<dl class="cm-result">
-        <dt>5因子</dt><dd class="dv">${Object.entries(D.big5).map(([k, v]) => `${k.replace(/性|傾向/, '')}${'EDCBA'[v - 1]}`).join(' ')}</dd>
+        <dt>心の癖</dt><dd class="dv"><i>（隠し能力）</i></dd>
         <dt>類型</dt><dd class="dv">${esc(D.archetypes.join('・'))} ${btn('one:archetype', '🎲', cs.rerolls <= 0 ? 'disabled' : '')}</dd>
         <dt>求めるもの</dt><dd class="dv">${esc(D.desires.join('・'))} ${btn('one:desire', '🎲', cs.rerolls <= 0 ? 'disabled' : '')}</dd>
         <dt>苦手なもの</dt><dd class="dv">${esc(D.fears.join('・'))} ${btn('one:fear', '🎲', cs.rerolls <= 0 ? 'disabled' : '')}</dd></dl>
-        <p class="cm-note">5因子（開放・誠実・外向・協調・神経症）から、性格と考え方が決まる。🎲で一項目だけ振り直せる。</p>` : ''}`;
+        <p class="cm-note">心の癖は隠し能力（マスクデータ）。ゲームの中で、性格・考え方・流儀に表れる。🎲で一項目だけ振り直せる。</p>` : ''}`;
     case '仕上げ': {
       const rescue = !CM.hasA(cs) && !D.rescued;
       const auto = '<small class="cm-auto">天が見繕った下書きです。消して自由に書き換えられます。</small>';
@@ -168,7 +168,7 @@ function voiceHtml() {
   if (st === '追加ロール') for (const r of D.extraRoles) extra.push(`${r}――${EXTRA_ROLES[r].note}。`);
   if (st === 'スキル') for (const s of D.skills) { const p = CM.perkOfSkill(CM.skillName(s)); extra.push(`${CM.skillName(s)}は「${p}」の技。${PERKS[p].note}。`); }
   if (st === '運命' && D.fate) extra.push(`${D.fate}――${FATES[D.fate].note}。`);
-  if (st === '内面' && Object.keys(D.big5).length) extra.push(Object.entries(D.big5).map(([k, v]) => `${k}（${BIG5[k]}）は${'EDCBA'[v - 1]}`).join('、') + '。');
+  if (st === '内面' && Object.keys(D.big5).length) extra.push('心の癖は、まだ誰にも見えない。――戦いの中で、それは性格や流儀として表れるだろう。');
   return `<div class="cm-voice"><b>天の声</b><p>${esc(VOICE[st] || '')}</p>${extra.map((t) => `<p class="r">${esc(t)}</p>`).join('')}</div>`;
 }
 

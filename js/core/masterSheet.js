@@ -5,6 +5,7 @@
 // =============================================================
 import { PARAMS, PROF_FROM, APTITUDE_VIEW, ROLE_TYPES, EXTRA_ROLES, FATES, BIG5, DESIRE_TO_WISH, PERKS, FEAR_TRIGGERS, FEAR_EFFECT } from '../data/masterSheet.js';
 import * as MY from './mystic.js';
+import { ACTIVITY } from '../data/rules.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const RANK = { E: 1, D: 2, C: 3, B: 4, A: 5, EX: 6 };
@@ -126,7 +127,7 @@ export function sheetSlotEnd(state, SL, api, battleHere) {
     // 医術：少しずつ回復
     if (perkLv(m, '医術') && f.mHp < f.mMaxHp) f.mHp = Math.min(f.mMaxHp, f.mHp + Math.round(PERKS.医術.heal * perkLv(m, '医術') / 3));
     const hl = MY.healPerSlot(m); if (hl && f.mHp < f.mMaxHp) f.mHp = Math.min(f.mMaxHp, f.mHp + hl); // 水の属性・再生の起源や体質
-    const ft = MY.fatiguePerSlot(m); if (ft) f.fatigue = Math.min(100, (f.fatigue || 0) + ft); // 異能の代償
+    const ft = ACTIVITY.useFatigue ? MY.fatiguePerSlot(m) : 0; if (ft) f.fatigue = Math.min(100, (f.fatigue || 0) + ft); // 異能の代償
     if (f.id !== state.playerId) continue;
     const area = state.map.byId[f.location];
     for (const fear of m.sheet.fears) {
@@ -136,10 +137,10 @@ export function sheetSlotEnd(state, SL, api, battleHere) {
       // 心が強いほど発作は軽い
       const k = Math.max(0.3, 1 - (paramOf(m, '心') - 3) * 0.2) * (MY.fearGuard(m) ? 0.5 : 1); // 仏門の僧：恐れに揺らぎにくい
       if (f.will !== undefined) f.will = Math.max(0, Math.round(f.will + FEAR_EFFECT.will * k));
-      f.fatigue = Math.min(100, (f.fatigue || 0) + Math.round(FEAR_EFFECT.fatigue * k));
+      if (ACTIVITY.useFatigue) f.fatigue = Math.min(100, (f.fatigue || 0) + Math.round(FEAR_EFFECT.fatigue * k));
       f.fearSeen ||= {};
       const first = !f.fearSeen[fear]; f.fearSeen[fear] = true;
-      api.log(state, 'thought', first ? `${m.name}の足がすくんだ。（……${fear}は、昔から苦手だ）` : `${m.name}の手が震えた。苦手な${fear}への恐れが、また顔を出す。（落ち着け……今は戦いの最中だ）`, `恐怖症「${fear}」：戦意${Math.round(FEAR_EFFECT.will * k)}・眠気+${Math.round(FEAR_EFFECT.fatigue * k)}（心${rankLetter(paramOf(m, '心'))}で軽減）`, { factions: [f.id], chat: first });
+      api.log(state, 'thought', first ? `${m.name}の足がすくんだ。（……${fear}は、昔から苦手だ）` : `${m.name}の手が震えた。苦手な${fear}への恐れが、また顔を出す。（落ち着け……今は戦いの最中だ）`, `恐怖症「${fear}」：戦意${Math.round(FEAR_EFFECT.will * k)}${ACTIVITY.useFatigue ? `・眠気+${Math.round(FEAR_EFFECT.fatigue * k)}` : ''}（心${rankLetter(paramOf(m, '心'))}で軽減）`, { factions: [f.id], chat: first });
       break;
     }
   }

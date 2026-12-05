@@ -315,6 +315,17 @@ NARRATION.move.push(
   { t: '{A}の騎影が、夜道を風のように駆け抜けて{loc}へ。', when: { cls: 'ライダー' } },
   { t: '音もなく、気配もなく。{A}はいつの間にか{loc}の暗がりに溶け込んでいた。', when: { cls: 'アサシン' } },
 );
+// はぐれの英霊（マスターが倒れた）だけの文。when.stray は、マスターのいない英霊の場面でだけ選ばれる（2026-12-05 不具合報告 TADVJ4UJ）
+NARRATION.move.push(
+  { t: '主を失った{A}は、魔力の残り香を辿るように{loc}へ流れていった。', when: { stray: true } },
+  { t: '供給の途絶えた霊基を引きずり、{A}は{loc}へと姿を移した。', when: { stray: true } },
+);
+NARRATION.stay.push(
+  { t: '{A}は{loc}にひとり佇み、薄れていく自分の輪郭を見つめていた。', when: { stray: true } },
+);
+NARRATION.np.push(
+  { t: '主なき身で、残る魔力のすべてを注ぎ込む。{A}は『{np}』を解き放った。', when: { stray: true } },
+);
 NARRATION.stay.push(
   { t: '{Am}は{loc}で使い魔の報告を待ちながら、冷めた紅茶に口をつけた。' },
   { t: '{A}は{loc}の高みに立ち、街の気配に耳を澄ませている。', when: { phase: 'night' } },

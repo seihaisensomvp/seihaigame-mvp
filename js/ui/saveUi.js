@@ -84,6 +84,7 @@ function reportText() {
     L.push(`主人公：${me?.master?.name || '-'}（${me?.servant?.class || '-'}）／ 方針：${w.policy} ／ 選択待ち：${s.pendingDecision ? s.pendingDecision.title : 'なし'}`);
   } else L.push('ゲーム未開始');
   L.push(`画面：${w.tab}タブ ／ ${innerWidth}×${innerHeight} ／ ${navigator.userAgent}`);
+  if (H.startKind) L.push(`始め方：${H.startKind()}`);
   L.push(`設定テキスト：${H.isSampleData() ? '標準のまま' : '変更あり（自作データ・キャラメイクなど）'}`);
   L.push(`エラー：${errors.length ? '' : 'なし'}`);
   for (const e of errors) L.push(`  ${e}`);

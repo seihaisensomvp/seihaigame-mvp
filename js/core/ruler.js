@@ -234,6 +234,12 @@ export function showPin(state, f) {
 /** 興行の対戦カードの二人（engine.js encounterChance：必ず出会う） */
 export const showPair = (state, a, b) => { const sh = state.ruler?.show; return !!sh && sh.came?.[a.id] && sh.came?.[b.id] && [a.id, b.id].includes(sh.a) && [a.id, b.id].includes(sh.b) && a.location === sh.area && b.location === sh.area; };
 
+/** 興行の対戦カードの二組が、同じ戦い（一騎打ち・乱戦）に加わったら印をつける（showman.js の決着の判定） */
+export function showFought(state, fs) {
+  const sh = state.ruler?.show; if (!sh || !sh.came?.[sh.a] || !sh.came?.[sh.b]) return;
+  if ([sh.a, sh.b].every((id) => fs.some((f) => f.id === id))) sh.fought = true;
+}
+
 /** 令呪の報酬：ルーラーのマスターは令呪を持てないので、魔力の回復に替える（overseer.js・showman.js） */
 export function giveSeals(state, f, n, api) {
   if (!isRuler(f)) { f.seals += n; return `令呪+${n}`; }

@@ -16,6 +16,7 @@ const FAMILY = {
   reset: /仕切り直し|パニックカット/, // 戦いから離脱する力：撤退しやすい（ランク×4%）
   empire: /帝国継承/,   // 国家規模の戦闘続行（ペルディッカス）：自分は聖杯戦争で一度、同盟・共闘の相手も一度だけ踏みとどまる
 };
+import { sealSkillMul } from './sealBoost.js';
 import { pactOf } from './bond.js';
 export const SKILL_FX = {
   releasePerRank: 0.12,   // 魔力放出：攻撃に「魔力×ランク×これ」を上乗せ（A・魔力EXで+4.2）
@@ -62,12 +63,12 @@ export function attackValue(state, atk, def, used) {
   const rel = skillRank(atk, 'release');
   let first = false;
   if (rel && isSerious(state, atk, def)) {
-    const add = (atk.servant.stats.mag || 0) * rel * SKILL_FX.releasePerRank;
+    const add = (atk.servant.stats.mag || 0) * rel * SKILL_FX.releasePerRank * sealSkillMul(state, atk); // 令呪の強化：スキル×1.2
     v += add; notes.push(`魔力放出+${Math.round(add * 10) / 10}`);
     if (!used[atk.id].release) { used[atk.id].release = true; first = true; }
   }
   const ch = hasFounding(def) ? 0 : skillRank(atk, 'charisma'); // 建国の相：相手のカリスマを打ち消す
-  if (ch) { v *= 1 + ch * SKILL_FX.charismaPerRank; notes.push(`カリスマ×${Math.round((1 + ch * SKILL_FX.charismaPerRank) * 100) / 100}`); }
+  if (ch) { const cm = 1 + ch * SKILL_FX.charismaPerRank * sealSkillMul(state, atk); v *= cm; notes.push(`カリスマ×${Math.round(cm * 100) / 100}`); } // 令呪の強化：スキル×1.2
   return { value: Math.round(v * 100) / 100, notes, first, releasing: !!used[atk.id].release && rel > 0 };
 }
 /** 受ける側の軽減（カリスマ・直感／心眼） */
@@ -96,12 +97,21 @@ export function pickNP(state, atk, def, ordered) {
   if (reluct && !(cornered || decisive || ordered)) list = list.filter((n) => !n.name.includes(reluct));
   if (!list.length) return { np: null, trump: false };
   if (list.length === 1) return { np: list[0], trump: false };
+  // ふだん撃つ宝具が決まっている英霊（宝具効果.ふだん。関羽＝青龍偃月刀）：いざという時は、もう一方を奥の手に
+  const usualName = one(atk.servant.npEffect?.ふだん);
+  const usual = usualName && list.find((n) => n.name.includes(usualName));
+  if (usual) {
+    const other = list.find((n) => n !== usual);
+    return (cornered || decisive || outmatched || atk.awakened) && other ? { np: other, trump: true } : { np: usual, trump: false };
+  }
   const best = list.reduce((x, y) => ((y.value || 0) > (x.value || 0) ? y : x), list[0]);
   if (best === list[0]) return { np: list[0], trump: false };
   if (atk.awakened) return { np: best, trump: true }; // 覚醒中は真価を現す
   return cornered || decisive || outmatched ? { np: best, trump: true } : { np: list[0], trump: false };
 }
 
+/** 踏みとどまりのカットイン（主人公の英霊・主人公と戦う相手だけ） */
+export const endureCutin = (state, f, name, api) => api.cutin?.(state, f, 'endure', name, f.id === state.playerId ? '――まだ、倒れない' : '――敵は、まだ倒れない') || {};
 /** 続行系：霊基が尽きても踏みとどまる。踏みとどまったら true */
 export function endure(state, f, api) {
   if (!f.alive || f.sHp > 0) return false;
@@ -116,7 +126,7 @@ export function endure(state, f, api) {
   const line = own?.length ? `{{S:${f.id}}}：${state.rng.pick(own)}` : `{{S:${f.id}}}は倒れない。霊基が砕けかけてもなお、立ち上がった。`;
   const fort = /不撓不屈/.test(sk?.name || ''); // 不撓不屈：耐久が一時的に上がる（次の時間帯まで受けるダメージ×0.9）
   if (fort) f.fortUntil = state.phaseIndex + 1;
-  api.log(state, 'climax', line, `${sk?.name || '戦闘続行'}：霊基${f.sHp}で踏みとどまった（残り${max - f.endured}回）${fort ? `／耐久が上がる：次の時間帯まで受けるダメージ×${SKILL_FX.fortGuard}` : ''}`, { factions: [f.id], important: true });
+  api.log(state, 'climax', line, `${sk?.name || '戦闘続行'}：霊基${f.sHp}で踏みとどまった（残り${max - f.endured}回）${fort ? `／耐久が上がる：次の時間帯まで受けるダメージ×${SKILL_FX.fortGuard}` : ''}`, { factions: [f.id], important: true, ...endureCutin(state, f, sk?.name || '戦闘続行', api) });
   return true;
 }
 /** 不撓不屈で踏みとどまった後の守り */
@@ -128,7 +138,7 @@ function empireEndure(state, f, api) {
   if (r && !f.empireSelf) {
     f.empireSelf = true;
     f.sHp = Math.max(1, Math.round(f.sMaxHp * EMPIRE.selfHp[r >= 5 ? 1 : 0]));
-    api.log(state, 'climax', `{{S:${f.id}}}は倒れない。――背に、共に駆けた者たちの声がある。託された帝国は砕けても、繋いだ志はまだここにある。`, `帝国継承：霊基${f.sHp}で踏みとどまった（聖杯戦争で一度）`, { factions: [f.id], important: true });
+    api.log(state, 'climax', `{{S:${f.id}}}は倒れない。――背に、共に駆けた者たちの声がある。託された帝国は砕けても、繋いだ志はまだここにある。`, `帝国継承：霊基${f.sHp}で踏みとどまった（聖杯戦争で一度）`, { factions: [f.id], important: true, ...endureCutin(state, f, '帝国継承', api) });
     return true;
   }
   if (f.empireAid) return false;
@@ -136,7 +146,7 @@ function empireEndure(state, f, api) {
   if (!g) return false;
   f.empireAid = true;
   f.sHp = Math.max(1, Math.round(f.sMaxHp * EMPIRE.allyHp[skillRank(g, 'empire') >= 5 ? 1 : 0]));
-  api.log(state, 'climax', `{{S:${f.id}}}が膝をつきかけた、その時。遠くで、盟を結んだ{{S:${g.id}}}の槍が鳴った。――まだ倒れるな、と。`, `帝国継承（${g.master.name}の英霊から）：霊基${f.sHp}で踏みとどまった（同盟・共闘の相手。聖杯戦争で一度）`, { factions: [f.id, g.id], important: true });
+  api.log(state, 'climax', `{{S:${f.id}}}が膝をつきかけた、その時。遠くで、盟を結んだ{{S:${g.id}}}の槍が鳴った。――まだ倒れるな、と。`, `帝国継承（${g.master.name}の英霊から）：霊基${f.sHp}で踏みとどまった（同盟・共闘の相手。聖杯戦争で一度）`, { factions: [f.id, g.id], important: true, ...endureCutin(state, f, '帝国継承', api) });
   return true;
 }
 

@@ -305,6 +305,9 @@ export function factionMeet(state, area, a, b, api) {
 
   // 最後の二騎は話し合わない
   if (state.factions.filter((f) => f.alive).length <= 2) return 'battle';
+  // 興行の対戦カード（バーナム）：大テントの舞台に上がった二組は、話し合わずに戦う（2026-12-05）
+  const sh = state.ruler?.show;
+  if (sh?.came?.[a.id] && sh?.came?.[b.id] && [a.id, b.id].includes(sh.a) && [a.id, b.id].includes(sh.b) && a.location === sh.area) return 'battle';
   // 裏切った側と裏切られた側が出会えば、必ず戦いになる
   if (state.betrayal[a.id] === b.id || state.betrayal[b.id] === a.id) return 'betrayal';
   const pact = pactOf(state, a, b);
@@ -337,7 +340,8 @@ export function factionMeet(state, area, a, b, api) {
     const pool = SERVANT_PARLEY.filter((x) => x !== saidParley);
     const line = ownT ? { t: ownT } : pickTemplate(rng, pool.length ? pool : SERVANT_PARLEY, { rel: rt });
     if (!ownT) saidParley = line;
-    if (line) api.log(state, 'talk', `${api.S(f)}：${render(line.t, { '1st': f.servant.tone.firstPerson, end: rng.pick(f.servant.tone.endings) })}`, '', { ...fx, speaker: 'servant' });
+    const fv = f.servant.tone.foe; // 相手の英霊に話す：敵への話し方が決まっていれば、それで
+    if (line) api.log(state, 'talk', `${api.S(f)}：${render(line.t, { '1st': f.servant.tone.firstPerson, end: rng.pick(fv?.endings || f.servant.tone.endings) }).replace(/お前(?!たち|ら)/g, fv?.secondPerson || 'お前')}`, '', { ...fx, speaker: 'servant', voice: 'foe' });
   }
 
   if (tier === '敵視') {

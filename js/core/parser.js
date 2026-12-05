@@ -301,6 +301,12 @@ export function normalizeServant(raw, i = 0, warnings = []) {
   const logs = mergeDeep(normalizeNestedLines(raw.logs), collectDotted(raw, ['log', 'ログ']));
 
   const tone = raw.tone && typeof raw.tone === 'object' ? raw.tone : {};
+  // 相手で話し方を変える（2026-12-04 作者の決定・関羽から）：「二人称.マスター」「語尾.マスター」はマスターに話す時（ふだんの台詞）、
+  // 「二人称.敵」「語尾.敵」は戦いの場面で敵に話す時。書いてあれば、ふつうの「二人称」「語尾」より優先する
+  const toMaster = { second: first(raw, ['二人称.マスター']), end: first(raw, ['語尾.マスター']) };
+  const toFoe = { second: first(raw, ['二人称.敵']), end: first(raw, ['語尾.敵']) };
+  const seconds = (v) => String(v).split(/[、,，|／/]/).map((x) => x.trim()).filter(Boolean);
+  const sec = toMaster.second || tone.secondPerson || first(raw, ['二人称']) || 'お前';
   return withRaw(raw, {
     kind: 'servant',
     id, name,
@@ -314,9 +320,11 @@ export function normalizeServant(raw, i = 0, warnings = []) {
     noblePhantasms,
     tone: {
       firstPerson: tone.firstPerson || first(raw, ['一人称']) || '私',
-      secondPerson: String(tone.secondPerson || first(raw, ['二人称']) || 'お前').split(/[、,，|／/]/)[0].trim(),
-      secondPersons: String(tone.secondPerson || first(raw, ['二人称']) || 'お前').split(/[、,，|／/]/).map((x) => x.trim()).filter(Boolean), // 二人称が複数ある時は、台詞ごとにどれか
-      endings: weightEndings(splitVariants(tone.endings || first(raw, ['語尾']) || 'だ')), // 1つ目を基本に、同意を求める語尾（だろ・だな…）は出にくく
+      secondPerson: seconds(sec)[0],
+      secondPersons: seconds(sec), // 二人称が複数ある時は、台詞ごとにどれか
+      endings: weightEndings(splitVariants(toMaster.end || tone.endings || first(raw, ['語尾']) || 'だ')), // 1つ目を基本に、同意を求める語尾（だろ・だな…）は出にくく
+      ...(toMaster.second || toMaster.end ? { toMaster: true } : {}), // マスターへの話し方が決まっている（汎用の台詞の「お前」などを直す）
+      ...(toFoe.second || toFoe.end ? { foe: { secondPerson: toFoe.second ? seconds(toFoe.second)[0] : null, endings: toFoe.end ? weightEndings(splitVariants(toFoe.end)) : null } } : {}),
       styleTags: splitList(tone.styleTags || all(raw, ['口調'])),
     },
     bonds: parseBonds(raw),
@@ -345,6 +353,7 @@ export function normalizeServant(raw, i = 0, warnings = []) {
     author: first(raw, ['author', '作者', 'クレジット']) || null, // データ提供者（図鑑・クレジットに表示）
     mask: collectDotted(raw, ['偽装']),
     noModern: /着ない|不可|いいえ|no/i.test(String(first(raw, ['現代の服', 'noModern']) || '')),
+    npSpeech: String(first(raw, ['宝具口上', 'npSpeech']) || '').split(/[|｜]/).map((x) => x.trim()).filter(Boolean), // 宝具を解き放つ前の独白・口上（主人公の英霊の、その日の最初の宝具で。DESIGN.md 131節）
     dreamScenes: String(first(raw, ['夢', 'dreams']) || '').split(/[|｜]/).map((x) => x.trim()).filter(Boolean), // マスターが夢で見る英霊の記憶（順に） // 現代の服に着替えない（変装もしない） // 狂化の偽装：本当の口調（偽装.一人称／二人称／語尾／口調／台詞）
     npEffect: collectDotted(raw, ['宝具効果']), // 宝具効果.継続ダメージ: 5% // 召喚進言.森: 台詞 ＝ 召喚場所がその地形なら、陣地を構えるよう進言
     ruling: collectDotted(raw, ['裁定']), // 裁定.流儀: 厳格／温情／興行 ＝ ルーラーの裁定の癖（ruler.js）
@@ -665,7 +674,7 @@ function normalizeLeyline(s) {
 //   そのほかの項目 …… 上書き
 //   「差分の出どころ: ユーザー追加」…… 誰が足したか（図鑑のデータ提供とは別に記録）
 const PATCH_APPEND = /^(dialogue|台詞|掛け合い|日常|daily|追憶|仕草|gestures|召喚台詞|summonLines|デート台詞|dateLines|契約応答|log|ログ|転機後)\.|^交代人格\.(日常|追憶|台詞|名乗り)(\.|$)|^(願いの台詞|wishLine)$/;
-const PATCH_JOIN = new Set(['夢', 'dreams']); // 「|」区切りの1行で書く欄は、つないで足す
+const PATCH_JOIN = new Set(['夢', 'dreams', '宝具口上', 'npSpeech']); // 「|」区切りの1行で書く欄は、つないで足す
 const PATCH_LOCKED = /^(資料|lore)(\.|$)|^(ID|id|_type|_line)$/;
 const PATCH_META = ['差分の出どころ', 'patchSource'];
 /** 生のデータ（キー: [値…]）に差分を重ねた、新しい生のデータを返す（元は変えない） */

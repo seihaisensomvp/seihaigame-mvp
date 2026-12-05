@@ -83,7 +83,8 @@ export const COMBAT = {
   },
   // 英霊 → 人間（マスター）への攻撃。生き延びる確率
   humanSurvive: { base: 0.25, perBody: 0.04, perScheme: 0.03, perTerrain: 0.02, perMagic: 0.02 },
-  seal: { boostAtkMul: 1.5, boostHeal: 25 },
+  // 令呪の強化（128節・2026-12-05 作者の決定。以前は攻撃×1.5）：3ラウンド・全パラメーター1段階（2段階まで重ねがけ）・宝具とスキル×1.2・霊基+25
+  seal: { boostHeal: 25, rounds: 3, maxLv: 2, npMul: 1.2, skillMul: 1.2, perLv: { atk: 2.2, def: 1.3, spd: 1, luck: 1 } },
 };
 
 /** 昼夜の基礎値 */
@@ -621,8 +622,12 @@ export const STALL = {
 /**
  * 活動（睡眠・日常生活・聖杯戦争）と眠気
  * 眠気(0〜100)：起きている時間帯ごとに上がり、眠ると下がる。魔術師は魔術で不眠を軽減できる。
+ * 2026-12-04：眠気はなくした（ベータ版の感想「足かせにしかなっていない」。DESIGN.md 127節）。
+ *   useFatigue を true に戻すと、眠気・寝不足・強制的な睡眠が戻る。
  */
 export const ACTIVITY = {
+  useFatigue: false,         // 眠気の仕組みを使うか（false：眠気は常に0・寝不足なし・強制睡眠なし）
+  costRegenMul: 0.9,         // 眠気を切った時：異能・起源の代償（もとは眠気が増える）は魔力の回復×これ
   fatigueAwake: 16,          // 一般人が起きていると上がる眠気（1時間帯あたり）
   fatigueAwakeMagus: 9,      // 魔術師（魔術回路の質C以上・魔術系統あり）
   fatigueSleep: -45,         // 眠ると下がる
@@ -703,7 +708,7 @@ export const FUEL_GRADE = [{ max: 1.2, label: '燃費が良い' }, { max: 1.6, l
 
 /** 令呪の命令（選択・決断で使う。原作並みのバリエーション） */
 export const SEAL_ORDERS = {
-  強化: { label: '「全力で戦え」（強化）', desc: '次の戦闘で攻撃×1.5、霊基+25' },
+  強化: { label: '強化（次の戦闘）', desc: '次の戦闘で3ラウンドの間、全パラメーター1段階アップ・宝具とスキル×1.2。霊基+25' },
   回復: { label: '「傷を癒やせ」（霊基の修復）', desc: '霊基を大きく回復' },
   魔力供給: { label: '「魔力を受け取れ」（魔力供給）', desc: '英霊の魔力の蓄えを満タンに' },
   転移: { label: '「来い」（空間転移）', desc: '英霊をマスターの元＝拠点へ即座に呼び戻す' },

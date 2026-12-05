@@ -8,8 +8,9 @@
 //  解禁・封印の条件は、英霊のクラスや能力、絆、マスターの練度・役職などで決まる。
 //  DOMには触れない。
 // =============================================================
+import { sealSpeech } from '../data/miseba.js';
 import * as RL from './ruler.js';
-import { DECISION_RULES as DR, SEAL_ORDERS, GRAIL, ROLES, OVERSEER, PACT, FACTION_REL, POLICIES, PPD, LEYLINE, COMBAT, BOND } from '../data/rules.js';
+import { DECISION_RULES as DR, SEAL_ORDERS, GRAIL, ROLES, OVERSEER, PACT, FACTION_REL, POLICIES, PPD, LEYLINE, COMBAT, BOND, ACTIVITY } from '../data/rules.js';
 import { DECISION_TALK, GRAIL_TALK, OVERSEER_TALK } from '../data/talk.js';
 import { bondTier, frelAdd, frelGet, pactOf, pairKey, parseAlign, isProud, thinkingOf } from './bond.js';
 import { inferToneTags, render } from './dialogue.js';
@@ -85,7 +86,7 @@ const DEFS = [
   { key: '拠点を移す', cat: '戦略', desc: '今いるエリアを新しい拠点にする（霊地なら魔力回復が上がる）',
     cond: (s, f) => (f.alive && f.location !== f.home && !visibleEnemies(s, f).some((o) => o.location === f.location) ? { ok: true } : { ok: false, reason: '拠点の外で、敵のいない場所にいる時だけ' }),
     run: (s, f, api) => { f.home = f.location; f.workshop = false; f.fort = 0; api.emit(s, DECISION_TALK.moveHome, {}, vars(s, f, api), 'decision-done', `拠点：${s.map.byId[f.home].name}（${s.map.byId[f.home].leyline}）`, { factions: [f.id] }); } },
-  { key: 'サーヴァントと修行する', cat: '強化', desc: (s, f) => `魔力${DR.trainMana}と眠気${DR.trainFatigue}を使い、英霊と稽古する。英霊の攻撃が上がり（最大+${DR.trainBonusMax * 100}%）、マスターも成長する。調子（眠気・霊基・魔力・戦意）が良いほど良い出来になりやすい（会心／上々／今ひとつ／空回り）${isDisciple(f) ? ' ／ 師事している：英霊の伸び・マスターの成長が大きい' : ' ／ 英霊に師事すると効率が大きく上がる'}`,
+  { key: 'サーヴァントと修行する', cat: '強化', desc: (s, f) => `魔力${DR.trainMana}${ACTIVITY.useFatigue ? `と眠気${DR.trainFatigue}` : ''}を使い、英霊と稽古する。英霊の攻撃が上がり（最大+${DR.trainBonusMax * 100}%）、マスターも成長する。調子（${ACTIVITY.useFatigue ? '眠気・' : ''}霊基・魔力・戦意）が良いほど良い出来になりやすい（会心／上々／今ひとつ／空回り）${isDisciple(f) ? ' ／ 師事している：英霊の伸び・マスターの成長が大きい' : ' ／ 英霊に師事すると効率が大きく上がる'}`,
     cond: (s, f) => {
       if (!f.alive) return { ok: false, reason: '英霊がいない' };
       if (!bondAtLeast(f, '協調')) return { ok: false, sealed: true, reason: '絆が「協調」以上で解禁' };
@@ -201,13 +202,18 @@ export function decisionStatus(state) {
 export function unlockDecisions(state, api) {
   const f = me(state); if (!f || state.over) return;
   state.decUnlocked ||= {};
+  // 2026-12-05 作者の要望：聖杯戦争の始まりにまとめて使えるようになる決断（20件ほど）は、1件のログにまとめる（中身は決断タブで見る）。そのあと解禁されるものは今までどおり1件ずつ
+  const opening = !Object.keys(state.decUnlocked).length; const first = [];
   for (const d of DEFS) {
     if (state.decUnlocked[d.key]) continue;
     const c = d.cond(state, f) || {};
     if (!c.ok) continue;
     state.decUnlocked[d.key] = true;
+    if (opening) { first.push(d); continue; }
     api.log(state, 'unlock', render(DECISION_TALK.unlock[0].t, { label: `${d.key}${TIME_DECISIONS.has(d.key) ? '［時間を使う］' : '［時間を使わない］'}`, desc: typeof d.desc === 'function' ? d.desc(state, f) : d.desc }), `決断「${d.key}」（${d.cat}）`, { factions: [f.id] });
   }
+  if (first.length === 1) { const d = first[0]; api.log(state, 'unlock', render(DECISION_TALK.unlock[0].t, { label: `${d.key}${TIME_DECISIONS.has(d.key) ? '［時間を使う］' : '［時間を使わない］'}`, desc: typeof d.desc === 'function' ? d.desc(state, f) : d.desc }), `決断「${d.key}」（${d.cat}）`, { factions: [f.id] }); }
+  else if (first.length) api.log(state, 'unlock', render(DECISION_TALK.unlockOpening[0].t, { n: first.length, names: first.map((d) => d.key).join('・') }), `開幕で使えるようになった決断 ${first.length}件`, { factions: [f.id] });
 }
 /** 決断の実行（画面の確認ウインドウで「実行する」を押したら呼ぶ）。target は対象の陣営ID */
 export function executeDecision(state, key, target, api) {
@@ -315,6 +321,7 @@ export function applySeal(state, f, order, api) {
   f.seals--;
   api.sealMana(state, f, order === '魔力供給' ? 0.6 : undefined); // 令呪は魔力の塊：使えばマスターの魔力も戻る
   const vv = { ...api.varsOf(state, f, null, state.map.byId[f.location]), order: SEAL_ORDERS[order].label.replace(/（.*）/, '') };
+  if (order === '強化') vv.order = sealSpeech(f.master, 'boost', `{{S:${f.id}}}`).replace(/^「令呪をもって命ずる――|」$/g, ''); // 言い回しはマスターの性格で（見せ場と同じ表）
   if (order === '自害') {
     api.emit(state, DECISION_TALK.sealSuicide, {}, vv, 'decision-done', '令呪：自害', { factions: [f.id] });
     f.sHp = 0; f.alive = false; api.becomeLone(state, f);

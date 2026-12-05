@@ -9,7 +9,7 @@ import { RNG } from './rng.js';
 import { inferToneTags, pickTemplate, render, secondOf } from './dialogue.js';
 import { bondTier, frelGet } from './bond.js';
 import { LEYLINE } from '../data/rules.js';
-import { fatiguePenalty } from './life.js';
+import { fatiguePenalty, fatigueOf } from './life.js';
 import { discipleNeed, tracked } from './drama.js';
 import { decisionStatus } from './decisions.js';
 
@@ -29,7 +29,7 @@ function adviceKeys(state, f) {
   const foes = state.factions.filter((o) => o !== f && o.alive && !o.hidden);
   if (f.masterAlive && f.mHp / f.mMaxHp < 0.5) out.push(['masterHurt']);
   if (f.alive && f.sHp / f.sMaxHp < 0.4) out.push(['lowHp']);
-  if ((f.fatigue || 0) >= 60 || fatiguePenalty(f).label) out.push(['sleep']);
+  if (fatigueOf(f) >= 60 || fatiguePenalty(f).label) out.push(['sleep']);
   const b = state.overseer?.bounty;
   if (b?.target === f.id) out.push(['bounty']);
   if (f.svManaMax && (f.svMana / f.svManaMax < 0.3 || f.mana / f.manaMax < 0.25)) out.push(['lowMana']);

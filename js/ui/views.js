@@ -1,7 +1,7 @@
 // =============================================================
 // views.js — 表示用の部品（state を受け取って HTML 文字列を返すだけ）
 // =============================================================
-import { LEYLINE, POLICIES, INTEL, STRATEGY, PPD as PPD_V, OVERSEER } from '../data/rules.js';
+import { LEYLINE, POLICIES, INTEL, STRATEGY, PPD as PPD_V, OVERSEER, ACTIVITY } from '../data/rules.js';
 import { liveRows } from '../core/live.js';
 import { OVERSEER_GEN } from '../data/overseer.js';
 import { stanceOf, bountyMaxOf } from '../core/overseer.js';
@@ -10,7 +10,7 @@ import * as MY from '../core/mystic.js';
 import { term } from '../data/mystic.js';
 import { raceOf } from '../data/race.js';
 import { stageInfo, labelFor } from '../core/intel.js';
-import { describeArea } from '../core/dialogue.js';
+import { describeArea, whoNote, genderWord } from '../core/dialogue.js';
 import { ZONES, EDGE_TYPES, CLIMATES } from '../data/geo.js';
 import { bondTier, factionTier, servantTaste, pairKey, thinkingOf } from '../core/bond.js';
 import { manaPerf, fuelInfo } from '../core/engine.js';
@@ -148,37 +148,44 @@ export function factionCards(state, opt) {
       `<span class="tag">令呪 ${'◆'.repeat(f.seals)}${'◇'.repeat(Math.max(0, f.master.seals - f.seals))}</span>`,
       `<span class="tag">方針:${esc(f.policy)}</span>`,
     ].join('') : '';
-    const label = servantLabel(f, stage, me);
+    // 英霊の性別：主人公の英霊と、一度でも間近で見た英霊だけ（2026-12-05 感想「性別が分かりづらい」）
+    const sg = (me || state.seen?.[f.id] || opt.spoiler || state.over) ? genderWord(f.servant.gender) : '';
+    const label0 = servantLabel(f, stage, me);
+    const label = !sg ? label0 : /）$/.test(label0) ? label0.replace(/）$/, `・${sg}）`) : `${label0}（${sg}）`; // 「ロビンフッド（アサシン・女性）」
+    // 再契約：同じ英霊が二つのカードに出るので、どちらにも行き先・来歴を書く（2026-12-05 不具合報告「ライダーが2人いる」）
+    const mergedTo = f.merged ? state.factions.find((x) => x.id === f.merged) : null;
+    const mergedFrom = state.factions.find((x) => x.merged === f.id && x.servant === f.servant);
     const debugName = opt.spoiler && stage < 3 ? `<small class="true-name">〔${esc(f.servant.name)}〕</small>` : '';
     const bars = showStats ? `
       ${f.alive ? `<div class="bar-label"><span>霊基${qm('霊基')}</span><span>${Math.round(f.sHp)} / ${f.sMaxHp}</span></div>
-      <div class="bar hp"><i style="width:${pct(f.sHp, f.sMaxHp)}%"></i></div>` : '<div class="f-sub dead-line">英霊：消滅</div>'}
+      <div class="bar hp"><i style="width:${pct(f.sHp, f.sMaxHp)}%"></i></div>` : `<div class="f-sub dead-line">英霊：${mergedTo ? `${esc(mergedTo.master.name)}と再契約（今はそちらの陣営で戦っている）` : '消滅'}</div>`}
       ${!f.masterAlive ? `<div class="f-sub dead-line">マスター：${f.retired ? '退場（教会の保護下）' : '死亡'}</div>` : `<div class="bar-label"><span>マスター魔力${qm('マスター魔力')}</span><span>${Math.round(f.mana)} / ${f.manaMax}</span></div>
       <div class="bar mana"><i style="width:${pct(f.mana, f.manaMax)}%"></i></div>
       <div class="bar-label"><span>マスター生命${qm('マスター生命')}</span><span>${f.mHp} / ${f.mMaxHp}</span></div>
       <div class="bar mhp"><i style="width:${pct(f.mHp, f.mMaxHp)}%"></i></div>`}
       ${f.svManaMax && f.alive ? `<div class="bar-label"><span>英霊の魔力の蓄え（${esc(manaPerf(f).label)}）${qm('英霊の蓄え')}</span><span>${Math.round(f.svMana)} / ${f.svManaMax}</span></div>
       <div class="bar svmana"><i style="width:${pct(Math.max(0, f.svMana), f.svManaMax)}%"></i></div>` : ''}
-      ${f.masterAlive && !f.retired ? `<div class="bar-label"><span>マスターの眠気${f.activity ? `（${esc(ACT_LABEL[f.activity] || f.activity)}）` : ''}${qm('眠気')}</span><span>${Math.round(f.fatigue || 0)} / 100</span></div>
+      ${f.masterAlive && !f.retired && !ACTIVITY.useFatigue && f.activity ? `<div class="bar-label"><span>マスターの過ごし方</span><span>${esc(ACT_LABEL[f.activity] || f.activity)}</span></div>` : ''}
+      ${f.masterAlive && !f.retired && ACTIVITY.useFatigue ? `<div class="bar-label"><span>マスターの眠気${f.activity ? `（${esc(ACT_LABEL[f.activity] || f.activity)}）` : ''}${qm('眠気')}</span><span>${Math.round(f.fatigue || 0)} / 100</span></div>
       <div class="bar fatigue"><i style="width:${pct(f.fatigue || 0, 100)}%"></i></div>` : ''}
       ${f.alive && f.will !== undefined ? `<div class="bar-label"><span>戦意（${esc(willTier(f.will))}）${qm('戦意')}</span><span>${Math.round(f.will)} / 100</span></div>
       <div class="bar will"><i style="width:${pct(f.will, 100)}%"></i></div>` : ''}`
       : '<div class="f-sub">霊基・魔力：不明（ネタバレ表示で確認できます）</div>';
     // 出自・状態：はぐれ／脱落マスター（再契約を探す）／再契約で吸収／教会へ
-    const status = f.merged ? '再契約で合流' : f.retired ? '教会の保護下' : !f.alive && f.masterAlive ? '英霊を失った' : f.alive && !f.masterAlive ? 'はぐれ' : null;
-    const where = f.alive || (f.masterAlive && !f.retired && !f.merged) ? (knowLoc ? esc(area?.name || '') : '所在不明') : '脱落';
+    const status = f.merged ? `再契約で合流${mergedTo ? `（英霊は${mergedTo.master.name}の陣営へ）` : ''}` : f.retired ? '教会の保護下' : !f.alive && f.masterAlive ? '英霊を失った' : f.alive && !f.masterAlive ? 'はぐれ' : mergedFrom ? `再契約（${mergedFrom.master.name}を失った英霊と契約し直した）` : null;
+    const where = f.alive || (f.masterAlive && !f.retired && !f.merged) ? (knowLoc ? esc(area?.name || '') : '所在不明') : f.merged ? '合流' : '脱落';
     return `<div class="faction ${me ? 'is-player' : ''} ${f.alive ? '' : 'is-dead'}" style="--fc:${colorOf(state, f.id)}">
       <div class="f-head"><span class="f-cls">${esc(label)}${debugName}</span><span>${where}</span></div>
       ${status ? `<div class="f-status">${esc(status)}${status === '英霊を失った' ? `（令呪${f.seals}画・${f.seals >= 1 ? 'はぐれサーヴァントとの再契約を探している' : '再契約できない'}）` : status === 'はぐれ' ? '（主を探している・魔力供給なし）' : ''}</div>` : ''}
       ${f.summon && (me || opt.spoiler) ? `<div class="f-sub">召喚：${esc(f.summon)}${f.master.catalyst && f.summon === '触媒召喚' ? `（触媒：${esc(f.master.catalyst)}）` : ''}${f.master.origin && f.master.origin !== '正規' ? ` ／ 出自：${esc(f.master.origin)}` : ''}${me && f.selfKnown === false ? ' ／ <b class="warn-text">英霊はまだ真名を明かしていない</b>' : ''}</div>` : ''}
-      <div class="f-sub">マスター: ${esc(f.master.name)}${f.master.age ? `（${f.master.age}歳）` : ''}${f.masterAlive ? '' : '（死亡）'}${me ? ' ／ <b>主人公陣営</b>' : ''}</div>
+      <div class="f-sub">マスター: ${esc(f.master.name)}${esc(whoNote(f.master.gender, f.master.age) || (f.master.age ? `（${f.master.age}歳）` : ''))}${f.masterAlive ? '' : '（死亡）'}${me ? ' ／ <b>主人公陣営</b>' : ''}</div>
       ${(me || opt.spoiler) && (f.master.role || V_daily(f)) ? `<div class="f-sub">${f.master.role ? `役職：${esc(f.master.role)}` : ''}${f.master.role && V_daily(f) ? ' ／ ' : ''}${V_daily(f) ? `日常：${esc(f.master.dailyLife)}${f.dailyOff ? '（休んでいる）' : ''}` : ''}</div>` : ''}
-      ${bars}
-      ${me || opt.spoiler || stage >= 3 ? servantTraitBlock(f) : ''}
+      ${me ? playerGroups(state, f, opt, { bars, tagHtml }) : f.merged ? bars /* 再契約で合流した陣営：英霊の情報は合流先のカードにまとめる */ : `${bars}
+      ${opt.spoiler || stage >= 3 ? servantTraitBlock(f) : ''}
       <div class="tags">${tagHtml}</div>
-      ${me ? ownBondBlock(state, f, opt) : relationBlock(state, f, opt)}
-      ${me ? ownIntelBlock(state, f, opt) : enemyIntelBlock(state, f, stage, opt)}
-      ${f.companion && (me || opt.spoiler) ? companionBlock(f) : ''}
+      ${relationBlock(state, f, opt)}
+      ${enemyIntelBlock(state, f, stage, opt)}
+      ${f.companion && opt.spoiler ? companionBlock(f) : ''}`}
       ${opt.stats && (me || opt.spoiler) ? internalBlock(f) : ''}
     </div>`;
   }).join('');
@@ -217,79 +224,104 @@ function ownIntelBlock(state, f, opt) {
   return `<div class="intel-block"><span class="f-sub">真名露見：${exposed.map(({ o, r }) => `${esc(o.servant.class)}陣営${r.announced ? '' : '<small>（相手は黙っている）</small>'}`).join('、')}</span></div>`;
 }
 
-/** 自陣営：主従の絆（値・段階・願い・方針の好み） */
-function ownBondBlock(state, f, opt) {
-  if (!f.masterAlive) return '';
-  const tier = bondTier(f.bond);
-  const w = ((f.bond + 100) / 2).toFixed(1);
-  const taste = servantTaste(f.servant);
-  return `<div class="bond-block">
-    <div class="bar-label"><span>主従の絆（<b class="bt-${tier}">${tier}</b>）${qm('絆')}</span><span>${f.bond}</span></div>
-    <div class="bar bond"><i style="width:${w}%"></i><em style="left:50%"></em></div>
-    ${extraOwnBlock(state, f)}
-    <dl class="intel-rows">
-      <dt>英霊の願い</dt><dd>${f.selfKnown === false ? '<span class="unknown">（真名を明かすまで語らない）</span>' : esc(f.servant.wish || '（語らない）')}</dd>
-      <dt>マスターの願い</dt><dd>${esc(f.master.wish || '（未設定）')}</dd>
-      ${f.id === state.playerId ? `<dt>流儀</dt><dd><b>${esc(wayOf(f.master))}</b>：${esc(WAYS[wayOf(f.master)].short)}<br><small>決断の傾向：${esc(tendencyOf(f).join('・') || 'まだはっきりしない')}。流儀に沿った決断で絆が深まり、貫いてきたマスターは土壇場で踏みとどまる。傾向がはっきりすると、選べることが増える</small></dd>${f.alive ? `<dt>主導権</dt><dd>${esc(initiativeOf(f) ? PRESSURE_TEXT.initiative[initiativeOf(f)] : PRESSURE_TEXT.calm)}${f.way?.promise != null ? `<br><small>英霊との約束：あと${Math.max(0, f.way.promise - state.phaseIndex)}時間帯のうちに、英霊どうしで戦う</small>` : ''}</dd>` : ''}${(() => { const L = vowLabel(state, f); return L ? `<dt>誓い</dt><dd><b>${esc(L.head)}</b>${L.sub ? `<br><small>${esc(L.sub)}</small>` : ''}</dd>` : ''; })()}${(() => { const L = rulerLabel(state, f); return L ? `<dt>裁定者</dt><dd><b>${esc(L.head)}</b>${L.sub ? `<br><small>${esc(L.sub)}</small>` : ''}</dd>` : ''; })()}${(() => { const L = turnLabel(state, f); return L ? `<dt>転機</dt><dd><b>${esc(L.head)}</b>${L.sub ? `<br><small>${esc(L.sub)}</small>` : ''}</dd>` : ''; })()}${(() => { const L = wishLabel(state, f); return L ? `<dt>願い</dt><dd><b>${esc(L.head)}</b>${L.sub ? `<br><small>${esc(L.sub)}</small>` : ''}</dd>` : ''; })()}` : ''}
-      <dt>好む方針</dt><dd>${esc(taste.like.join('・') || '-')}</dd>
-      <dt>嫌う方針</dt><dd>${esc(taste.dislike.join('・') || '-')}</dd>
-      ${raceOf(f.master) ? `<dt>種族</dt><dd>${esc(f.master.race)}${f.master.realAge ? `（稼働${f.master.realAge}年）` : ''}<br><small>${esc(raceOf(f.master).note)}</small></dd>` : ''}
-      ${MY.describe(f.master).length || f.master.elementDormant || f.master.sealed ? `<dt>マスターの神秘</dt><dd>${MY.describe(f.master).map((x) => `<b>${esc(x.kind === '起源' ? term('起源') : x.kind)}：${esc(x.name)}</b> ${esc(x.note)}${x.cost ? `<br><small>代償：${esc(x.cost)}</small>` : ''}`).join('<br>')}${f.master.elementDormant && f.master.element ? `${MY.describe(f.master).length ? '<br>' : ''}<b>魔術属性：${esc(f.master.element)}</b> <small>（まだ眠っている）</small>` : ''}${f.master.sealed ? `<br><b>${esc(term('封印指定'))}</b> <small>${esc(term('協会'))}の${esc(term('執行者'))}に狙われている</small>` : ''}</dd>` : ''}
-      <dt>得意な戦い方</dt><dd>${esc(strategyLabel(f.servant) || '-')}<br><small>向いている方針をとると、攻撃・防御×${STRATEGY.fitMul}（${esc(strategyPolicies(f.servant).join('・') || '-')}）</small></dd>
-    </dl>
-    ${profileBlock(f, opt)}
-    ${opt.stats ? `<div class="internal">絆の初期値：${(f.bondInit || []).map(([k, v]) => `${esc(k)} ${v >= 0 ? '+' : ''}${v}`).join('／')}</div>` : ''}
-  </div>`;
+// ---------- 主人公の欄：グループごとに色分け（2026-12-04 作者の要望：陣営ページを分かりやすく） ----------
+//   いまの状態／主従／英霊／マスター／装備・陣地／縁・つながり。見出しを押すと畳める（畳んだものは覚えておく）
+const FG_KEY = 'seihai.factionGroupsClosed';
+const fgClosed = (() => { try { return new Set(JSON.parse(localStorage.getItem(FG_KEY) || '[]')); } catch { return new Set(); } })();
+/** グループを開いた・畳んだ（main.js から呼ぶ） */
+export function rememberGroupToggle(key, open) {
+  if (open) fgClosed.delete(key); else fgClosed.add(key);
+  try { localStorage.setItem(FG_KEY, JSON.stringify([...fgClosed])); } catch { /* 保存できなくても動く */ }
 }
+const fgroup = (key, title, inner) => (inner && inner.trim() ? `<details class="fgroup fg-${key}" data-fg="${key}"${fgClosed.has(key) ? '' : ' open'}><summary>${esc(title)}</summary><div class="fg-body">${inner}</div></details>` : '');
+const dlRows = (rows) => (rows.length ? `<dl class="intel-rows">${rows.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl>` : '');
+const R = (k, v, g = '') => [`${esc(k)}${qm(g)}`, v]; // v は HTML（呼ぶ側で esc する）
+const labelRow = (k, L) => (L ? [R(k, `<b>${esc(L.head)}</b>${L.sub ? `<br><small>${esc(L.sub)}</small>` : ''}`)] : []);
 
-/** 自陣営：陣地・別行動・使い魔・因縁・成長・恋人 */
-function extraOwnBlock(state, f) {
-  const rows = [];
-  rows.push(['所持金', `${Math.round(f.money || 0).toLocaleString('ja-JP')}円`, '']);
-  rows.push(...liveRows(f)); // ライブのできる英霊：話題度・人気度
-  const kin = (state.kin || []).filter((k) => k.fid === f.id);
-  if (kin.length) rows.push(['縁者', kin.map((k) => `${k.name}（${k.rel}・${k.status}${k.threat ? '・狙われている' : ''}）`).join('、'), '']);
-  const ties = (state.ties || []).filter((t) => t.known && [t.a, t.b].includes(f.id)).map((t) => `${state.factions.find((x) => x.id === (t.a === f.id ? t.b : t.a))?.master.name}（${t.key}）`);
-  if (ties.length) rows.push(['因縁', ties.join('、'), '']);
-  if (f.fort) rows.push(['陣地', `${FORT.levels[f.fort].name}（${FORT.levels[f.fort].desc}）`, '陣地']);
-  else if (f.workshop) rows.push(['陣地', 'あり', '陣地']);
-  // マスターのキャラシート：見せるのは適性・パーク・運命・人となりだけ
-  if (f.master.art) rows.push(['戦闘術', `${artLabel(f.master.art)}：${ARTS[f.master.art.name]?.note || ''}`, '戦闘術']);
-  { const ap = aptStatus(f.master); rows.push(['武術の素養', `${ap.name}${ap.state}――${ap.note}`, '武術の素養']); }
-  if (f.master.sheet) {
-    const ap = aptitudes(f.master);
-    rows.push(['適性', Object.entries(ap).map(([k, v]) => `${k}${v}`).join('・'), '適性']);
-    const pk = Object.entries(f.master.sheet.perks).map(([k, v]) => `${k}${rankLetter(v)}`);
-    if (pk.length) rows.push(['パーク', pk.join('・'), 'パーク']);
-    if (f.master.sheet.fate) rows.push(['運命', `${f.master.sheet.fate.type}${f.master.sheet.fate.detail.length ? `（${f.master.sheet.fate.detail.join('・')}）` : ''}`, '運命']);
-    if (f.master.sheet.archetypes.length || f.master.sheet.extraRoles.length) rows.push(['人となり', [...f.master.sheet.extraRoles, ...f.master.sheet.archetypes].join('・'), '']);
-    const fs = Object.keys(f.fearSeen || {});
-    if (fs.length) rows.push(['苦手なもの', fs.join('・'), '']);
+/** 主人公の欄の中身（グループごと） */
+function playerGroups(state, f, opt, { bars, tagHtml }) {
+  const G = { state: [], bond: [], servant: [], master: [], gear: [], tie: [] };
+  const alive = f.masterAlive;
+  // いまの状態
+  if (alive) G.state.push(R('所持金', `${Math.round(f.money || 0).toLocaleString('ja-JP')}円`));
+  for (const [k, v, g] of liveRows(f)) G.state.push(R(k, esc(v), g)); // ライブのできる英霊：話題度・人気度
+  const stateHtml = `${bars}<div class="tags">${tagHtml}</div>${dlRows(G.state)}`;
+  // 主従
+  let bondHtml = '';
+  if (alive) {
+    const tier = bondTier(f.bond); const w = ((f.bond + 100) / 2).toFixed(1); const taste = servantTaste(f.servant);
+    G.bond.push(R('英霊の願い', f.selfKnown === false ? '<span class="unknown">（真名を明かすまで語らない）</span>' : esc(f.servant.wish || '（語らない）')));
+    G.bond.push(R('マスターの願い', esc(f.master.wish || '（未設定）')));
+    if (f.id === state.playerId) {
+      G.bond.push(R('流儀', `<b>${esc(wayOf(f.master))}</b>：${esc(WAYS[wayOf(f.master)].short)}<br><small>決断の傾向：${esc(tendencyOf(f).join('・') || 'まだはっきりしない')}。流儀に沿った決断で絆が深まり、貫いてきたマスターは土壇場で踏みとどまる。傾向がはっきりすると、選べることが増える</small>`));
+      if (f.alive) G.bond.push(R('主導権', `${esc(initiativeOf(f) ? PRESSURE_TEXT.initiative[initiativeOf(f)] : PRESSURE_TEXT.calm)}${f.way?.promise != null ? `<br><small>英霊との約束：あと${Math.max(0, f.way.promise - state.phaseIndex)}時間帯のうちに、英霊どうしで戦う</small>` : ''}`));
+      G.bond.push(...labelRow('誓い', vowLabel(state, f)), ...labelRow('裁定者', rulerLabel(state, f)), ...labelRow('転機', turnLabel(state, f)), ...labelRow('願い', wishLabel(state, f)));
+    }
+    G.bond.push(R('好む方針', esc(taste.like.join('・') || '-')), R('嫌う方針', esc(taste.dislike.join('・') || '-')));
+    if (state.lover) { const [k, id] = state.lover.split(':'); const t = state.factions.find((x) => x.id === id); if (t) G.bond.push(R('恋人', esc(k === 'M' ? t.master.name : id === f.id ? '自分の英霊' : labelFor(state, state.playerId, t)), '親愛')); }
+    bondHtml = `<div class="bar-label"><span>主従の絆（<b class="bt-${tier}">${tier}</b>）${qm('絆')}</span><span>${f.bond}</span></div>
+    <div class="bar bond"><i style="width:${w}%"></i><em style="left:50%"></em></div>${dlRows(G.bond)}${opt.stats ? `<div class="internal">絆の初期値：${(f.bondInit || []).map(([k, v]) => `${esc(k)} ${v >= 0 ? '+' : ''}${v}`).join('／')}</div>` : ''}`;
   }
-  if (f.gear && f.masterAlive) {
-    const it = (u) => (u && f.items?.[u] ? ITEMS[f.items[u].id] : null);
-    const lab = (u) => { const x = it(u); return x ? `${x.name}〔${RARITY[x.rarity].label}〕` : 'なし'; };
-    rows.push(['武器', lab(f.gear.武器), '装備'], ['防具', lab(f.gear.防具), '装備'], ['礼装', f.gear.礼装.map(lab).join('・') || 'なし', '装備']);
-    if (f.gear.bag.length) rows.push(['道具袋', f.gear.bag.map(lab).join('・'), '装備']);
+  // 英霊
+  if (alive) G.servant.push(R('得意な戦い方', `${esc(strategyLabel(f.servant) || '-')}<br><small>向いている方針をとると、攻撃・防御×${STRATEGY.fitMul}（${esc(strategyPolicies(f.servant).join('・') || '-')}）</small>`));
+  if (supportOf(f.servant) > 0) G.servant.push(R('隊列', esc(`${f.servant.formation === '英霊前衛' ? '英霊前衛（マスター前衛にもできる）' : 'マスター前衛・英霊は後衛'}（支援${supportOf(f.servant)}／マスターの攻撃力${frontPower(f.master)}）`), '隊列'));
+  if (f.split?.infil && f.infil) { const t = state.factions.find((x) => x.id === f.infil.target); const left = Math.max(0, Math.ceil((f.infil.until - state.phaseIndex) / PPD_V)); G.servant.push(R('潜入中', esc(`英霊は${t ? `${t.master.name}の陣営` : '敵の陣営'}に潜入中（期限まであと${left}日）。マスターは拠点でひとり`), '別行動')); }
+  else if (f.split) G.servant.push(R('別行動', esc(`英霊は単独で行動中${f.split.companion ? `（同行者は${f.split.companion === 'master' ? 'マスター' : '英霊'}と）` : ''}`), '別行動'));
+  const servantHtml = `${servantTraitBlock(f)}${dlRows(G.servant)}${ownIntelBlock(state, f, opt)}${alive ? profileBlock(f, opt, false) : ''}`;
+  // マスター・装備・縁
+  if (alive) {
+    const M = G.master;
+    if (f.master.art) M.push(R('戦闘術', esc(`${artLabel(f.master.art)}：${ARTS[f.master.art.name]?.note || ''}`), '戦闘術'));
+    { const ap = aptStatus(f.master); M.push(R('武術の素養', esc(`${ap.name}${ap.state}――${ap.note}`), '武術の素養')); }
+    if (f.master.sheet) {
+      const ap = aptitudes(f.master);
+      M.push(R('適性', esc(Object.entries(ap).map(([k, v]) => `${k}${v}`).join('・')), '適性'));
+      const pk = Object.entries(f.master.sheet.perks).map(([k, v]) => `${k}${rankLetter(v)}`);
+      if (pk.length) M.push(R('パーク', esc(pk.join('・')), 'パーク'));
+      if (f.master.sheet.fate) M.push(R('運命', esc(`${f.master.sheet.fate.type}${f.master.sheet.fate.detail.length ? `（${f.master.sheet.fate.detail.join('・')}）` : ''}`), '運命'));
+      if (f.master.sheet.archetypes.length || f.master.sheet.extraRoles.length) M.push(R('人となり', esc([...f.master.sheet.extraRoles, ...f.master.sheet.archetypes].join('・'))));
+      const fs = Object.keys(f.fearSeen || {});
+      if (fs.length) M.push(R('苦手なもの', esc(fs.join('・'))));
+    }
+    if (raceOf(f.master)) M.push(R('種族', `${esc(f.master.race)}${f.master.realAge ? `（稼働${f.master.realAge}年）` : ''}<br><small>${esc(raceOf(f.master).note)}</small>`));
+    if (MY.describe(f.master).length || f.master.elementDormant || f.master.sealed) M.push(R('マスターの神秘', `${MY.describe(f.master).map((x) => `<b>${esc(x.kind === '起源' ? term('起源') : x.kind)}：${esc(x.name)}</b> ${esc(x.note)}${x.cost ? `<br><small>代償：${esc(x.cost)}</small>` : ''}`).join('<br>')}${f.master.elementDormant && f.master.element ? `${MY.describe(f.master).length ? '<br>' : ''}<b>魔術属性：${esc(f.master.element)}</b> <small>（まだ眠っている）</small>` : ''}${f.master.sealed ? `<br><b>${esc(term('封印指定'))}</b> <small>${esc(term('協会'))}の${esc(term('執行者'))}に狙われている</small>` : ''}`));
+    const gr = Object.entries(f.growth || {}).filter(([, v]) => v > 0).map(([k, v]) => `${{ magic: '魔術', body: '体術', observe: '観察', scheme: '策謀', ambush: '奇襲' }[k] || k}+${v}`);
+    if (gr.length) M.push(R('成長', esc(gr.join('・')), '素質'));
+    if ((f.master.aptitude || []).length || (f.servant.teach || []).length) M.push(R('素質×指導', esc(`${(f.master.aptitude || []).join('・') || '—'} × ${(f.servant.teach || []).join('・') || '—'}`), '指導'));
+    M.push(R('所属・好み', esc(`${f.master.affiliation || '無所属'} ／ 好物 ${f.master.favorites.join('・') || '-'} ／ 趣味 ${f.master.hobbies.join('・') || '-'} ／ 思考：${thinkingOf(f.master).key}`)));
+    // 装備・陣地
+    if (f.gear) {
+      const it = (u) => (u && f.items?.[u] ? ITEMS[f.items[u].id] : null);
+      const lab = (u) => { const x = it(u); return x ? `${x.name}〔${RARITY[x.rarity].label}〕` : 'なし'; };
+      G.gear.push(R('武器', esc(lab(f.gear.武器)), '装備'), R('防具', esc(lab(f.gear.防具)), '装備'), R('礼装', esc(f.gear.礼装.map(lab).join('・') || 'なし'), '装備'));
+      if (f.gear.bag.length) G.gear.push(R('道具袋', esc(f.gear.bag.map(lab).join('・')), '装備'));
+    }
+    if (f.fort) G.gear.push(R('陣地', esc(`${FORT.levels[f.fort].name}（${FORT.levels[f.fort].desc}）`), '陣地'));
+    else if (f.workshop) G.gear.push(R('陣地', 'あり', '陣地'));
+    if (f.familiars?.length) G.gear.push(R('使い魔', esc(f.familiars.map((x) => state.map.byId[x.area]?.name).join('・')), '使い魔'));
+    // 縁・つながり
+    const kin = (state.kin || []).filter((k) => k.fid === f.id);
+    if (kin.length) G.tie.push(R('縁者', esc(kin.map((k) => `${k.name}（${k.rel}・${k.status}${k.threat ? '・狙われている' : ''}）`).join('、'))));
+    const ties = (state.ties || []).filter((t) => t.known && [t.a, t.b].includes(f.id)).map((t) => `${state.factions.find((x) => x.id === (t.a === f.id ? t.b : t.a))?.master.name}（${t.key}）`);
+    if (ties.length) G.tie.push(R('因縁', esc(ties.join('、'))));
+    const fx = Object.entries(f.fix || {}).filter(([, r]) => Math.max(r.s || 0, r.m || 0) >= 40).map(([id, r]) => { const t = state.factions.find((x) => x.id === id); return t ? `${labelFor(state, state.playerId, t)}陣営 ${Math.round(Math.max(r.s, r.m))}${r.s >= r.m ? '（英霊）' : '（マスター）'}` : ''; }).filter(Boolean);
+    if (fx.length) G.tie.push(R('因縁', esc(fx.join('、')), '因縁'));
   }
-  if (supportOf(f.servant) > 0) rows.push(['隊列', `${f.servant.formation === '英霊前衛' ? '英霊前衛（マスター前衛にもできる）' : 'マスター前衛・英霊は後衛'}（支援${supportOf(f.servant)}／マスターの攻撃力${frontPower(f.master)}）`, '隊列']);
-  if (f.split?.infil && f.infil) { const t = state.factions.find((x) => x.id === f.infil.target); const left = Math.max(0, Math.ceil((f.infil.until - state.phaseIndex) / PPD_V)); rows.push(['潜入中', `英霊は${t ? `${t.master.name}の陣営` : '敵の陣営'}に潜入中（期限まであと${left}日）。マスターは拠点でひとり`, '別行動']); }
-  else if (f.split) rows.push(['別行動', `英霊は単独で行動中${f.split.companion ? `（同行者は${f.split.companion === 'master' ? 'マスター' : '英霊'}と）` : ''}`, '別行動']);
-  if (f.familiars?.length) rows.push(['使い魔', f.familiars.map((x) => state.map.byId[x.area]?.name).join('・'), '使い魔']);
-  const fx = Object.entries(f.fix || {}).filter(([, r]) => Math.max(r.s || 0, r.m || 0) >= 40).map(([id, r]) => { const t = state.factions.find((x) => x.id === id); return t ? `${labelFor(state, state.playerId, t)}陣営 ${Math.round(Math.max(r.s, r.m))}${r.s >= r.m ? '（英霊）' : '（マスター）'}` : ''; }).filter(Boolean);
-  if (fx.length) rows.push(['因縁', fx.join('、'), '因縁']);
-  const gr = Object.entries(f.growth || {}).filter(([, v]) => v > 0).map(([k, v]) => `${{ magic: '魔術', body: '体術', observe: '観察', scheme: '策謀', ambush: '奇襲' }[k] || k}+${v}`);
-  if (gr.length) rows.push(['成長', gr.join('・'), '素質']);
-  if ((f.master.aptitude || []).length || (f.servant.teach || []).length) rows.push(['素質×指導', `${(f.master.aptitude || []).join('・') || '—'} × ${(f.servant.teach || []).join('・') || '—'}`, '指導']);
-  if (state.lover) { const [k, id] = state.lover.split(':'); const t = state.factions.find((x) => x.id === id); if (t) rows.push(['恋人', k === 'M' ? t.master.name : id === f.id ? '自分の英霊' : labelFor(state, state.playerId, t), '親愛']); }
-  if (!rows.length) return '';
   const sh = f.master.sheet;
-  const detail = sh ? `<details class="mask"><summary>詳しい能力（マスクデータ・普段は見なくて大丈夫）</summary><dl class="intel-rows"><dt>能力</dt><dd>${esc(Object.entries(sh.params).map(([k, v]) => `${k}${rankLetter(v)}`).join(' ') || '-')}</dd><dt>性格の5因子</dt><dd>${esc(Object.entries(sh.big5).map(([k, v]) => `${k.replace(/性|傾向/, '')}${rankLetter(v)}`).join(' ') || '-')}</dd><dt>練度（計算後）</dt><dd>${esc(Object.entries(f.master.prof).map(([k, v]) => `${{ magic: '魔術', scheme: '策謀', ambush: '奇襲', terrain: '環境利用', body: '体術', observe: '観察' }[k] || k}${rankLetter(v)}`).join(' '))}</dd><dt>性格・思考</dt><dd>${esc(`${f.master.personality}・${f.master.thinking || '-'}`)}</dd><dt>パークの効果</dt><dd>${esc(Object.keys(sh.perks).map((k) => `${k}：${PERKS[k].note}`).join(' ／ ') || '-')}</dd></dl></details>` : '';
-  return `<dl class="intel-rows">${rows.map(([k, v, g]) => `<dt>${esc(k)}${qm(g)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>${detail}`;
+  const maskHtml = alive && sh ? `<details class="mask"><summary>詳しい能力（マスクデータ・普段は見なくて大丈夫）</summary><dl class="intel-rows"><dt>能力</dt><dd>${esc(Object.entries(sh.params).map(([k, v]) => `${k}${rankLetter(v)}`).join(' ') || '-')}</dd><dt>性格の5因子</dt><dd>${esc(Object.entries(sh.big5).map(([k, v]) => `${k.replace(/性|傾向/, '')}${rankLetter(v)}`).join(' ') || '-')}</dd><dt>練度（計算後）</dt><dd>${esc(Object.entries(f.master.prof).map(([k, v]) => `${{ magic: '魔術', scheme: '策謀', ambush: '奇襲', terrain: '環境利用', body: '体術', observe: '観察' }[k] || k}${rankLetter(v)}`).join(' '))}</dd><dt>性格・思考</dt><dd>${esc(`${f.master.personality}・${f.master.thinking || '-'}`)}</dd><dt>パークの効果</dt><dd>${esc(Object.keys(sh.perks).map((k) => `${k}：${PERKS[k].note}`).join(' ／ ') || '-')}</dd></dl></details>` : '';
+  const tieHtml = `${dlRows(G.tie)}${f.companion ? companionBlock(f) : ''}`;
+  return [
+    fgroup('state', 'いまの状態', stateHtml),
+    fgroup('bond', '主従', bondHtml),
+    fgroup('servant', '英霊', servantHtml),
+    fgroup('master', 'マスター', `${dlRows(G.master)}${maskHtml}`),
+    fgroup('gear', '装備・陣地', dlRows(G.gear)),
+    fgroup('tie', '縁・つながり', tieHtml),
+  ].join('');
 }
 
 /** 判明した英霊の好み（未判明は「？」。内部数値ONで全部表示） */
-function profileBlock(f, opt) {
+function profileBlock(f, opt, withMaster = true) {
   const s = f.servant; const k = f.know || { fav: [], hate: [], hobby: [], affil: false };
   const row = (label, all, known) => {
     const shown = opt.spoiler ? all.map((x) => (known.includes(x) ? x : `〔${x}〕`)) : known;
@@ -300,7 +332,7 @@ function profileBlock(f, opt) {
     ${row('好物', s.favorites, k.fav)}${row('嫌いなもの', s.hates, k.hate)}${row('趣味', s.hobbies, k.hobby)}
     <dt>生前の所属</dt><dd>${k.affil || opt.spoiler ? esc(s.affiliation || '-') + (k.affil ? '' : '〔未判明〕') : '<span class="unknown">？</span>'}</dd>
   </dl>
-  <div class="f-sub">マスター：${esc(f.master.affiliation || '無所属')} ／ 好物 ${esc(f.master.favorites.join('・') || '-')} ／ 趣味 ${esc(f.master.hobbies.join('・') || '-')} ／ 思考：${esc(thinkingOf(f.master).key)}</div></div>`;
+  ${withMaster ? `<div class="f-sub">マスター：${esc(f.master.affiliation || '無所属')} ／ 好物 ${esc(f.master.favorites.join('・') || '-')} ／ 趣味 ${esc(f.master.hobbies.join('・') || '-')} ／ 思考：${esc(thinkingOf(f.master).key)}</div>` : ''}</div>`;
 }
 
 /** 敵陣営：主人公陣営との友好度・拠点の開示・休戦 */
