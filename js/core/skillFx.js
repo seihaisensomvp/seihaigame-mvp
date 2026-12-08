@@ -17,6 +17,7 @@ const FAMILY = {
   empire: /帝国継承/,   // 国家規模の戦闘続行（ペルディッカス）：自分は聖杯戦争で一度、同盟・共闘の相手も一度だけ踏みとどまる
 };
 import { sealSkillMul } from './sealBoost.js';
+import { tacBreath } from './command.js'; // 息を合わせる：スキル×1.1
 import { pactOf } from './bond.js';
 export const SKILL_FX = {
   releasePerRank: 0.12,   // 魔力放出：攻撃に「魔力×ランク×これ」を上乗せ（A・魔力EXで+4.2）
@@ -63,12 +64,12 @@ export function attackValue(state, atk, def, used) {
   const rel = skillRank(atk, 'release');
   let first = false;
   if (rel && isSerious(state, atk, def)) {
-    const add = (atk.servant.stats.mag || 0) * rel * SKILL_FX.releasePerRank * sealSkillMul(state, atk); // 令呪の強化：スキル×1.2
+    const add = (atk.servant.stats.mag || 0) * rel * SKILL_FX.releasePerRank * sealSkillMul(state, atk) * tacBreath(state, atk); // 令呪の強化：スキル×1.2
     v += add; notes.push(`魔力放出+${Math.round(add * 10) / 10}`);
     if (!used[atk.id].release) { used[atk.id].release = true; first = true; }
   }
   const ch = hasFounding(def) ? 0 : skillRank(atk, 'charisma'); // 建国の相：相手のカリスマを打ち消す
-  if (ch) { const cm = 1 + ch * SKILL_FX.charismaPerRank * sealSkillMul(state, atk); v *= cm; notes.push(`カリスマ×${Math.round(cm * 100) / 100}`); } // 令呪の強化：スキル×1.2
+  if (ch) { const cm = 1 + ch * SKILL_FX.charismaPerRank * sealSkillMul(state, atk) * tacBreath(state, atk); v *= cm; notes.push(`カリスマ×${Math.round(cm * 100) / 100}`); } // 令呪の強化：スキル×1.2
   return { value: Math.round(v * 100) / 100, notes, first, releasing: !!used[atk.id].release && rel > 0 };
 }
 /** 受ける側の軽減（カリスマ・直感／心眼） */

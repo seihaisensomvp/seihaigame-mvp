@@ -337,8 +337,8 @@ function applyGlow() {
   document.querySelectorAll('.subtab').forEach((x) => x.classList.toggle('glow', !!g[x.dataset.sub]));
 }
 // 「≡ メニュー」にしまった画面（遊ぶのには使わない）
-const MENU_TABS = ['help', 'about', 'verify', 'settings'];
-const TAB_LABEL = { battle: '戦況', decisions: '決断', factions: '情報（陣営）', map: '情報（地図・監督役）', records: '記録', help: '使い方', about: 'このゲームについて', verify: '検証', settings: '設定テキスト', guide: '指南' };
+const MENU_TABS = ['options', 'help', 'about', 'verify', 'settings'];
+const TAB_LABEL = { battle: '戦況', decisions: '決断', factions: '情報（陣営）', map: '情報（地図・監督役）', records: '記録', options: '設定', help: '使い方', about: 'このゲームについて', verify: '検証', settings: '設定テキスト', guide: '指南' };
 /** 初めての1日目だけ：「戦況」と「決断」だけで進められる、という天の声の案内 */
 function renderTabCoach() {
   const st = loadStore(); const el = $('tabCoach'); if (!el) return;
@@ -839,6 +839,7 @@ function bind() {
 
   // 決断
   $('decOptions').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) chooseDecision(b.dataset.key); });
+  $('btnOptToActs')?.addEventListener('click', () => { showTab('decisions'); $('battleSelect')?.closest('.card')?.scrollIntoView({ block: 'start' }); }); // 設定 ⚙ → 行動の設定
   $('decLater').addEventListener('click', () => { $('decisionModal').hidden = true; resumeAfterDecision = false; renderControls(); });
 
   // フキダシ：サーヴァントと話す（相談・日常会話・独り言）
@@ -1224,6 +1225,13 @@ const HELP_HTML = `
   <li>戦いで身につけた武術は、記録したマスターに引き継がれます。</li>
 </ul>
 ${ARTS_TABLE}
+<h3>マスターの技能と指揮</h3>
+<p>陣営ページのマスターの欄に「技能」と「指揮」が出ます。●が多いほど得意です。</p>
+<ul>
+  <li><b>技能</b>：戦わずに退く時などに、技能を使った選択肢が出ます。「確実」「成功60%」「成功30%・危ない橋」と書いてあります。英霊が手を貸すと1段上がりますが、相手に手の内を見せることになります。</li>
+  <li><b>指揮</b>：後ろにいても戦いに効きます。戦術が高いと「陣形を組む」などの戦い方が選べ、連携が高いと「息を合わせる」が選べます。連携は、絆を深めて共に戦うほど育ちます。</li>
+  <li><b>英霊の得意技能</b>：英霊が手伝える技能です（陣営ページの英霊の欄）。師弟になると手伝いが大きくなり、修行で教わることもあります。</li>
+</ul>
 <h3>新しい決断</h3>
 <ul>
   <li><b>眠る</b>（1〜3時間帯）：魔力がよく回復し、生命・戦意も戻ります。英霊の記憶を夢に見ることも。眠りすぎると英霊につっこまれます。</li>

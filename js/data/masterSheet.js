@@ -27,26 +27,29 @@ export const APTITUDE_VIEW = {
 
 // ---------- 役割・追加ロール ----------
 export const ROLE_TYPES = { 魔術師: { magus: true }, 魔術使い: { magus: true, practical: true }, 非魔術師: { magus: false } };
+/** 職業（追加ロール）の能力値の補正（MASTER_SYSTEM_DRAFT 第1節・2026-12-06 作者OK）
+ *  後天的なものなので、伸びやすさ（成長）には効かない。振った値に足すだけ。1つの能力値は職業の補正の合計+15まで */
+export const ROLE_BONUS_CAP = 15;
 /** 追加ロール → ゲームでの扱い（生活・情報網・解禁など。マスク） */
 export const EXTRA_ROLES = {
-  学生: { daily: '学校', note: '学業に励むべき立場' },
-  公務員: { daily: '職場', network: 1, note: '何かしらの公職についている' },
-  アウトロー: { crime: true, overseer: -5, note: '法の外に居場所がある' },
-  宗教家: { overseer: 8, note: '宗教に関係している' },
-  雇われ: { daily: '仕事', note: '誰かに雇われている' },
-  田舎育ち: { survival: 1, note: '人の多くない場所で育った' },
-  旅人: { outsider: true, note: '旅をしている' },
-  市民: { local: true, note: '物語の舞台となる場所に定住している' },
-  隠者: { quiet: true, note: '表舞台から姿を消している' },
-  軍人: { combat: 1, note: '軍隊に所属している' },
-  商人: { daily: '店', network: 1, money: 1, note: '商売に従事している' },
-  移民: { outsider: true, note: '他の国から移ってきた' },
-  脱獄者: { crime: true, overseer: -8, note: '何かの理由で囚人だった' },
-  遊び人: { will: 8, note: '楽しむことが大好き' },
-  冒険家: { will: 10, note: '危険を楽しみ、新しいことに挑戦するのが好き' },
-  門外漢: { note: '属しているグループから外れている' },
-  犯罪者: { crime: true, overseer: -10, note: '犯罪を犯している' },
-  その他: { note: 'どこか特殊な存在' },
+  学生: { bonus: { 知: 5, 運: 5 }, daily: '学校', note: '学業に励むべき立場' },
+  公務員: { bonus: { 知: 5, 義: 5 }, daily: '職場', network: 1, note: '何かしらの公職についている' },
+  アウトロー: { bonus: { 力: 5, 巧: 5, 義: -5 }, crime: true, overseer: -5, note: '法の外に居場所がある' },
+  宗教家: { bonus: { 心: 10 }, overseer: 8, note: '宗教に関係している' },
+  雇われ: { bonus: { 巧: 5, 義: 5 }, daily: '仕事', note: '誰かに雇われている' },
+  田舎育ち: { bonus: { 力: 5, 運: 5 }, survival: 1, note: '人の多くない場所で育った' },
+  旅人: { bonus: { 知: 5, 運: 5 }, outsider: true, note: '旅をしている' },
+  市民: { bonus: { 魅: 5, 義: 5 }, local: true, note: '物語の舞台となる場所に定住している' },
+  隠者: { bonus: { 知: 10, 魅: -5 }, quiet: true, note: '表舞台から姿を消している' },
+  軍人: { bonus: { 力: 10, 心: 5 }, combat: 1, note: '軍隊に所属している' },
+  商人: { bonus: { 金: 10, 魅: 5 }, daily: '店', network: 1, money: 1, note: '商売に従事している' },
+  移民: { bonus: { 心: 5, 運: 5 }, outsider: true, note: '他の国から移ってきた' },
+  脱獄者: { bonus: { 心: 10, 家: -5 }, crime: true, overseer: -8, note: '何かの理由で囚人だった' },
+  遊び人: { bonus: { 魅: 10 }, will: 8, note: '楽しむことが大好き' },
+  冒険家: { bonus: { 力: 5, 運: 5 }, will: 10, note: '危険を楽しみ、新しいことに挑戦するのが好き' },
+  門外漢: { bonus: { 心: 5, 巧: 5 }, note: '属しているグループから外れている' },
+  犯罪者: { bonus: { 巧: 10 }, crime: true, overseer: -10, note: '犯罪を犯している' },
+  その他: { bonus: { 魔: 5 }, note: 'どこか特殊な存在' },
 };
 
 // ---------- 運命（物語の種） ----------

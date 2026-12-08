@@ -7,6 +7,7 @@ import { safeLook } from '../core/dialogue.js';
 import { strategyOf } from '../core/strategy.js';
 import { STRATEGY } from '../data/rules.js';
 import { DEX_TAG_NOTES } from '../data/dexTags.js';
+import { forteOf } from '../core/skills.js'; // 英霊の得意技能
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const GLYPH = { セイバー: '剣', ランサー: '槍', アーチャー: '弓', ライダー: '騎', キャスター: '術', バーサーカー: '狂', アサシン: '殺', ルーラー: '裁', アヴェンジャー: '讐', シールダー: '盾' };
 // クラスに付いてくるスキル（クラススキル欄に分ける）
@@ -116,6 +117,7 @@ export function sheetHtml(s, lv, { no = '', preview = false } = {}) {
   ${L.能力 ? section('能力', para(L.能力), lv >= 3) : ''}
   ${section('性格', para(personality) || '<p class="ss-none">―</p>', lv >= 3)}
   ${section('戦略タイプ（向いている戦い方）', strategyHtml(s), lv >= 2)}
+  ${forteOf(s).length ? section('得意技能', `<p class="ss-text">${esc(forteOf(s).join('・'))}<br><small>マスターの技能を手伝える。師弟になると手伝いが大きく、修行で教わることもある</small></p>`, lv >= 1) : ''}
   ${L.行動方針 ? section('行動方針', para(L.行動方針), lv >= 3) : ''}
   ${section('聖杯への願い', para(s.wish) || '<p class="ss-none">―</p>', lv >= 3)}
   ${section('一人称/二人称', `<p class="ss-text">一人称：${esc(s.tone?.firstPerson || '―')}　二人称：${esc(s.tone?.secondPerson || '―')}</p>`, lv >= 1)}

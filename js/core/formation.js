@@ -10,6 +10,7 @@ import { FORMATION as FM, FORT, TACTICS } from '../data/drama.js';
 import * as ART from './arts.js';
 import { COMBAT, PHASE } from '../data/rules.js';
 import { humanVsServantGap } from './calc.js';
+import { payCurse } from './mystic.js';
 import * as EQ from './equipment.js';
 import * as SIG from './signature.js';
 import { terrainOk, diffOf, tacticOf, TACTIC_FILTER } from './drama.js';
@@ -80,9 +81,10 @@ export function masterFrontAction(state, area, f, def, used, isAmbush, api) {
   const pow = r2(frontPower(f.master) + EQ.gearFx(f, 'atk')); // 装備の武器
   const v = r2(rng.range(...COMBAT.dmgVariance));
   const dmg = Math.max(1, Math.round(pow * gap.value * mul * v - def.sc.combat.def * FM.defMul));
+  const curse = payCurse(f); // 呪術：使うたびに身体を削る
   def.sHp = Math.max(0, def.sHp - dmg);
   api.emit(state, FM.talk.hit, {}, vars, 'narr',
-    `前衛マスターの攻撃 ${dmg} = 攻撃力${pow}×通り具合${gap.value}[${gap.breakdown.map(([k, x]) => `${k}${typeof x === 'number' && x >= 0 ? '+' : ''}${x}`).join(' ')}]×倍率${mul}×乱数${v} − 防${def.sc.combat.def}×${FM.defMul} / ${def.servant.class} 残霊基${def.sHp}`,
+    `${curse ? `呪術の代償：マスターの生命−${curse} / ` : ''}前衛マスターの攻撃 ${dmg} = 攻撃力${pow}×通り具合${gap.value}[${gap.breakdown.map(([k, x]) => `${k}${typeof x === 'number' && x >= 0 ? '+' : ''}${x}`).join(' ')}]×倍率${mul}×乱数${v} − 防${def.sc.combat.def}×${FM.defMul} / ${def.servant.class} 残霊基${def.sHp}`,
     { factions: [f.id, def.id] });
   if (def.sHp <= 0) return;
   // 後衛の英霊の援護射撃

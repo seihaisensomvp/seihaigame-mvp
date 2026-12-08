@@ -13,6 +13,7 @@ import { bondTier, createPact, frelAdd, wishCompat, pactOf } from './bond.js';
 import { threatOf, logAllianceMerits } from './diplomacy.js';
 import { revealIfEndgame } from './overseer.js';
 import { labelFor } from './intel.js';
+import { escapeOptions } from './skillcheck.js'; // 技能チェック「逃げる」
 
 const P = (state) => state.factions.find((f) => f.id === state.playerId);
 const fById = (state, id) => state.factions.find((f) => f.id === id);
@@ -119,6 +120,7 @@ export function activateDecision(state, api) {
     const label = d.kind === 'encounter' ? '【遭遇】' : EXTRA[d.kind] ? '【選択】' : '【重大な選択】';
     state.pendingDecision.label = label.slice(1, -1);
     api.log(state, 'decision', `${label}${built.title}`, built.text, { factions: [state.playerId], decisionId: state.pendingDecision.id, choiceKind: d.kind });
+    if (d.kind === 'encounter' && built.options.some((o) => String(o.key).startsWith('skill:')) && !(state.hints ||= {}).skillEscape) { state.hints.skillEscape = true; api.log(state, 'narr', `――${me.master.name}の技能が、退き方を増やした。「確実」なら必ず逃れられる。`, '技能を使った退き方（MASTER_TEXT_DRAFT H）', { factions: [state.playerId] }); } // 一度だけの案内
     return;
   }
 }
@@ -165,6 +167,7 @@ function build(state, d, me) {
         }
       }
       opts.push({ key: 'avoid', label: '接触を避けて離れる', desc: '素早さ次第で逃げ切れる。失敗すると追いつかれる' });
+      opts.push(...escapeOptions(state, me, foes.filter((t) => t.masterAlive || t.alive), name)); // 技能を使った退き方（2つまで。SKILLCHECK_DRAFT 第5節）
       opts.push({ key: 'watch', label: '様子を見る', desc: '成り行きに任せる（いつも通りの判定）' });
       return { title: `${state.map.byId[me.location].name}に敵の気配`, text: `${foes.map((t) => (t.masterAlive ? `${name(t)}（${t.master.name}・${DL[disp(t)]}）` : `${name(t)}（主を失ったはぐれ）`)).join('、')}が同じ場所にいる。どうする？`, options: opts };
     }
@@ -235,9 +238,9 @@ export function resolveDecision(state, key, api) {
   switch (d.kind) {
     case 'encounter': {
       const [mode, target] = key.split(':');
-      state.encOrder = { at: d.at ?? state.phaseIndex, mode, target: target || null };
+      state.encOrder = mode === 'skill' ? { at: d.at ?? state.phaseIndex, mode, target: null, skill: target } : { at: d.at ?? state.phaseIndex, mode, target: target || null };
       // 日常生活の途中でも、自分から動くと決めたら聖杯戦争に切り替える
-      if (CHOICE_HOOKS.afterEncounter) CHOICE_HOOKS.afterEncounter(state, mode);
+      if (CHOICE_HOOKS.afterEncounter) CHOICE_HOOKS.afterEncounter(state, mode, api);
       if (['fight', 'ambush', 'master', 'talk', 'probe'].includes(mode) && me?.activity === '日常') { me.activity = '戦争'; api.log(state, 'narr', `${me.master.name}は${me.master.dailyLife || '日常'}を抜け出した。`, '日常生活→聖杯戦争', { factions: [me.id] }); }
       break;
     }

@@ -12,6 +12,7 @@ import { bondTier, parseAlign } from './bond.js';
 import { inferToneTags } from './dialogue.js';
 import { wayOf } from './way.js';
 import { skillValue } from './skillFx.js';
+import { linkLv } from './command.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -27,8 +28,8 @@ export function canAsk(state, f) {
     && (state._miseba?.n || 0) < M.perBattle;
 }
 
-/** 連携（マスターの指揮ができるまでは絆の段階で代わりにする） */
-export const linkOf = (f) => M.tierLink[bondTier(f.bond)] ?? 0;
+/** 連携：マスターの指揮の「連携」（0〜4。command.js）。前は絆の段階（0〜3）で代わりにしていたので、最大が今と同じになるよう×3/4 */
+export const linkOf = (f) => linkLv(f) * 0.75;
 const heartOf = (f) => Number(f.master?.sheet?.params?.心 ?? 3) || 3; // マスターの能力値「心」（masterSheet.js paramOf と同じ）
 export const personalityKey = (f) => (SEAL_LINES[f.master?.personality] ? f.master.personality : '標準');
 export function toneKey(f) {

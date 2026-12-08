@@ -106,7 +106,7 @@ export function buildServantText(d) {
   push('召喚台詞.共通', d.summonLine);
   for (const k of ['遭遇', '攻撃', '宝具', '劣勢', '勝利', '脱落', '看破された']) push(`dialogue.共通.${k}`, d[`line_${k}`]);
   for (const k of ['初回', '再訪', '節目', '別れ際']) push(`デート台詞.${k}`, d[`date_${k}`]);
-  push('特攻', d.slayer); push('覚醒', d.awaken); push('覚醒.台詞', d.awakenLine); push('覚醒.消滅', d.fadeLine);
+  push('得意技能', d.forte); push('特攻', d.slayer); push('覚醒', d.awaken); push('覚醒.台詞', d.awakenLine); push('覚醒.消滅', d.fadeLine);
   for (const m of d.mechs || []) push('仕組みの希望', m); // 文章で書かれた独自の仕組みの希望（開発者が読んで仕組みにする。ゲームの判定には使わない）
   if (d.adviceTag) push(`召喚進言.${d.adviceTag}`, d.adviceLine || '「ここは良い地だ。陣を張ろう」');
   // 鯖鱒wikiの本文（フレーバーのもと。開発側で台詞・手がかり・ログに落とし込む）

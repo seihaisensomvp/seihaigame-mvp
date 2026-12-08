@@ -39,6 +39,7 @@
         <button class="tab tab-menu" id="btnTabMenu" aria-haspopup="true" aria-expanded="false" aria-label="そのほかの画面">≡</button>
         <span id="tabMenu" class="tab-menu-list" role="menu" hidden>
           <button role="menuitem" data-go="title">タイトルに戻る</button>
+          <button role="menuitem" data-go="options">設定 ⚙</button>
           <button role="menuitem" data-go="help">使い方</button>
           <button role="menuitem" data-go="about">このゲームについて</button>
           <button role="menuitem" data-go="post">サーヴァントを投稿</button>
@@ -250,20 +251,39 @@
           <button id="btnReset" class="danger">リセット</button>
         </div>
         <div class="vb-group">
+          <p class="hint">遊ぶ人向けの切り替え（勝負どころ・カットイン・用語の「？」など）は、≡ メニューの「設定 ⚙」に移しました。</p>
           <label class="toggle"><input type="checkbox" id="optInstantMulti"> 一括進行はログを即時表示</label>
-          <label class="toggle"><input type="checkbox" id="optNoFlavor"> フレーバー省略（情景・日常会話・台詞・心の声を隠す）</label>
           <label class="toggle"><input type="checkbox" id="optSpoiler"> 他陣営も表示（主人公が知り得ないログ・位置・状態）</label>
-          <label class="toggle"><input type="checkbox" id="optPauseSlot"> 時間帯の終わりで再生を止める（方針・決断の確認用）</label>
-          <label class="toggle"><input type="checkbox" id="optGlossary"> 用語の横に「？」を表示する</label>
-          <label class="toggle"><input type="checkbox" id="optMiseba"> 戦いの勝負どころで選ぶ（敵が宝具を構えた・霊基が危うい時に止まって、どうするかを選ぶ。1戦に2回まで。切ると自動で進みます）</label>
-          <label class="toggle"><input type="checkbox" id="optCutin"> 宝具・令呪・踏みとどまりの場面で、文字を大きく出す（主人公の陣営と、戦っている敵。カットイン・お試し中）</label>
           <label class="toggle"><input type="checkbox" id="optAutoDecide"> 一括進行中の選択は自動で選ぶ（最初の選択肢）</label>
-          <label class="toggle"><input type="checkbox" id="optQuietFull"> 静かな時間帯も全文を表示（ふだんは1行の要約にまとめる）</label>
         </div>
       </div>
       <div class="card sf-card">
         <h2>サーヴァントデータ作成（鯖鱒wikiから）</h2>
         <div id="svFormBox"></div>
+      </div>
+    </section>
+
+    <!-- ===== 設定 ⚙（遊ぶ人向けのオプション。2026-12-05 作者のメモ・DESIGN.md 146節） ===== -->
+    <section class="panel-page" id="page-options">
+      <div class="card">
+        <h2>設定 ⚙</h2>
+        <p class="hint">ここで変えた設定は、このブラウザに保存されます（遊んでいる途中でも変えられます）。</p>
+        <h3>戦い</h3>
+        <div class="vb-group toggles">
+          <label class="toggle"><input type="checkbox" id="optMiseba"> 戦いの勝負どころで選ぶ（敵が宝具を構えた・霊基が危うい時に止まって、どうするかを選ぶ。1戦に2回まで。切ると自動で進みます）</label>
+          <label class="toggle"><input type="checkbox" id="optCutin"> 宝具・令呪・踏みとどまりの場面で、文字を大きく出す（主人公の陣営と、戦っている敵。カットイン・お試し中）</label>
+        </div>
+        <h3>読みやすさ</h3>
+        <div class="vb-group toggles">
+          <label class="toggle"><input type="checkbox" id="optPauseSlot"> 時間帯の終わりで再生を止める（方針・決断の確認用）</label>
+          <label class="toggle"><input type="checkbox" id="optGlossary"> 用語の横に「？」を表示する</label>
+          <label class="toggle"><input type="checkbox" id="optQuietFull"> 静かな時間帯も全文を表示（ふだんは1行の要約にまとめる）</label>
+          <label class="toggle"><input type="checkbox" id="optNoFlavor"> フレーバー省略（情景・日常会話・台詞・心の声を隠す）</label>
+        </div>
+        <h3>行動の設定</h3>
+        <p class="hint">申し出・生活・遭遇時・戦闘（自動か、都度指示するか）は、決断タブの下にあります。</p>
+        <div class="pairing-btns"><button id="btnOptToActs">決断タブの「行動の設定」を開く</button></div>
+        <p class="hint">再生の速さは、戦況タブの下の欄で変えられます。難易度は ≡ メニューの「検証」で変えられます（変えると最初からやり直し）。</p>
       </div>
     </section>
 

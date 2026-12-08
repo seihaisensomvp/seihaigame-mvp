@@ -5,7 +5,7 @@
 //   振り直しは全体で3回まで（運がB以上なら+1）。どこにもAが無ければ1つだけAにできる（救済）。
 // =============================================================
 import { RNG, randomSeedString } from './rng.js';
-import { PARAMS, EXTRA_ROLES, FATES, BIG5, ARCHETYPES, DESIRES, FEARS, PERKS, RAW_SKILLS } from '../data/masterSheet.js';
+import { PARAMS, EXTRA_ROLES, ROLE_BONUS_CAP, FATES, BIG5, ARCHETYPES, DESIRES, FEARS, PERKS, RAW_SKILLS } from '../data/masterSheet.js';
 import { ELEMENTS, ELEMENT_ROLL, MAGECRAFT_FX, ORIGINS, ABILITIES } from '../data/mystic.js';
 import { SEALED, BACKSTORY } from '../data/fate.js';
 import { RACES } from '../data/race.js';
@@ -13,6 +13,8 @@ import { ROLE_DETAIL, WEAPON_SETS } from '../data/roleDetail.js';
 import { artFromSkills, artLabel, aptFromParams } from './arts.js';
 import { ART_APT } from '../data/arts.js';
 import { ITEMS } from '../data/equipment.js';
+import { BASES, BASE_NAMES, BASE_WEIGHT, FAMILY_MAGIC, INHERIT, SYSTEM_TRAITS, TRAIT_FIT, TRAIT_NAMES, TRAIT_COUNT, ELEMENT_ROLL2, AVERAGE_ONE, CREST } from '../data/magecraft.js';
+import { pointParts } from './skills.js';
 
 export const rankOf100 = (n) => (n >= 81 ? 'A' : n >= 61 ? 'B' : n >= 41 ? 'C' : n >= 21 ? 'D' : 'E');
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -22,7 +24,7 @@ export const FAMILIES = [
   { key: '名門の魔術家', mod: { 家: 30, 金: 15, 回路質: 20, 回路量: 15, 役割: 30 }, note: '代々続く魔術の家。期待と重圧を背負って育った' },
   { key: '魔術家の傍流', mod: { 家: 10, 回路質: 10, 回路量: 5, 役割: 15 }, note: '本家の陰に隠れた分家筋' },
   { key: '魔術使いの家系', mod: { 巧: 10, 金: -10, 回路質: 5, 役割: 5 }, note: '魔術を「道具」として使う、実利の家' },
-  { key: '一般家庭', mod: { 回路質: -20, 回路量: -15, 役割: -30 }, note: '魔術とは無縁のはずの、普通の家' },
+  { key: '一般家庭', mod: { 回路質: -20, 回路量: -15, 役割: -30, 魅: 5, 心: 5 }, note: '魔術とは無縁のはずの、普通の家' },
   { key: '没落した名家', mod: { 家: 15, 金: -25, 回路質: 5, 心: 5, 役割: 10 }, note: 'かつての栄光と、今の貧しさ' },
   { key: '出自不明', mod: { 運: 10 }, note: '自分の生まれを、誰も教えてくれなかった' },
 ];
@@ -50,7 +52,7 @@ const PERK_PARAM = { 武器術: '力', 銃火器: '巧', 隠密: '巧', 変装: 
 export const perkOfSkill = (skill) => Object.entries(PERKS).find(([, p]) => p.from.some((x) => skill.startsWith(x.replace(/（.*$/, '')) || x.startsWith(skill.replace(/（.*$/, ''))))?.[0] || '生活';
 
 // ---------- 状態 ----------
-export const STEPS = ['生まれ', '魔術回路', '能力', '役割', '追加ロール', 'スキル', '運命', '内面', '仕上げ'];
+export const STEPS = ['生まれ', '魔術回路', '能力', '役割', '魔術', '追加ロール', '特技', '運命', '内面', '仕上げ']; // 2026-12-07：魔術の画面を足し、スキル→特技（MAGECRAFT_DRAFT 11-1）
 export function newSheet(seed = randomSeedString()) {
   return { seed, rng: new RNG(`charmake::${seed}`), step: 0, rerolls: 3, log: [], d: { params: {}, paramRolls: {}, skills: [], big5: {}, archetypes: [], desires: [], fears: [], extraRoles: [] } };
 }
@@ -92,36 +94,122 @@ export function rollParam(cs, k) {
   v = clamp(v, 1, 100); D.paramRolls[k] = v; D.params[k] = v;
 }
 export function rollParams(cs) { for (const k of Object.keys(PARAMS)) rollParam(cs, k); note(cs, `能力：${Object.entries(cs.d.params).map(([k, v]) => `${k}${rankOf100(v)}`).join(' ')}`); }
-export function rollRole(cs) {
+/** 役割（魔術師・魔術使い・非魔術師）。magic:true なら魔術（家系の魔術・基盤・系統・属性・特性・刻印・起源）も続けて振る */
+export function rollRole(cs, { magic = true } = {}) {
   const D = cs.d;
   const v = clamp(d100(cs) + famMod(cs, '役割') + Math.round((D.qRoll - 50) * 0.4), 1, 100);
   D.roleRoll = v; D.role = v >= 61 ? '魔術師' : v >= 31 ? '魔術使い' : '非魔術師';
-  D.magecraft = cs.rng.pick(MAGECRAFT[D.role]);
-  rollElement(cs); rollOrigin(cs);
-  note(cs, `役割：${v}→${D.role}（${D.magecraft}）／ 魔術属性：${elementLabel(D)} ／ 起源：${D.soulOrigin}`);
+  note(cs, `役割：${v}→${D.role}`);
+  if (magic) rollMagic(cs);
 }
 export const FIVE = ['地', '水', '火', '風', '空'];
-/** 魔術属性：d100（1〜92 五大元素・93〜97 架空元素・98〜100 虚数）。系統に合う属性に寄る。非魔術師は回路の質がB以上なら「眠っている」属性を持つ */
+// ---------- 魔術（MAGECRAFT_DRAFT 第11節）。ダイスは魔術用の乱数（ほかの段階の目を変えない） ----------
+const mr = (cs) => (cs.mrng ||= new RNG(`charmake-magic::${cs.seed}`));
+const wpick = (rng, w) => { const ks = Object.keys(w).filter((k) => w[k] > 0); let t = rng.float() * ks.reduce((a, k) => a + w[k], 0); for (const k of ks) { t -= w[k]; if (t <= 0) return k; } return ks[ks.length - 1]; };
+/** 基盤のダイスの重み（出身地・家系・役割に寄る） */
+export function baseWeights(D, withRole = true) {
+  const w = Object.fromEntries(BASE_NAMES.map((b) => [b, 1]));
+  const add = (o) => { for (const [k, v] of Object.entries(o || {})) w[k] += v; };
+  add(BASE_WEIGHT.birthplace.find(([re]) => re.test(D.birthplace || ''))?.[1]);
+  add(BASE_WEIGHT.family[D.family]);
+  if (withRole) add(BASE_WEIGHT.role[D.role]);
+  return w;
+}
+const isMagusD = (D) => D.role !== '非魔術師';
+/** 家系の魔術（名門・傍流・没落・魔術使いの家系＝ある。一般家庭・出自不明＝ない） */
+export function rollFamilyMagic(cs) {
+  const D = cs.d; const r = mr(cs);
+  if (!FAMILY_MAGIC.always.includes(D.family)) { D.familyMagic = null; return; }
+  const base = wpick(r, baseWeights(D, false));
+  D.familyMagic = { base, system: r.pick(BASES[base].systems) };
+}
+/** 自分の基盤と専攻（家の系統が7割） */
+export function rollOwnMagic(cs) {
+  const D = cs.d; const r = mr(cs);
+  if (!isMagusD(D)) { D.magicBase = null; D.magecraft = 'なし'; return; }
+  if (D.familyMagic && r.chance(INHERIT)) { D.magicBase = D.familyMagic.base; D.magecraft = D.familyMagic.system; return; }
+  D.magicBase = wpick(r, baseWeights(D));
+  D.magecraft = r.pick(BASES[D.magicBase].systems);
+}
+/** 基盤を選び直す（専攻がその基盤に無ければ、その基盤の最初の系統へ） */
+export function setBase(cs, base) {
+  const D = cs.d; if (!BASES[base] || !isMagusD(D)) return;
+  D.magicBase = base; if (!BASES[base].systems.includes(D.magecraft)) D.magecraft = BASES[base].systems[0];
+}
+/** 魔術属性：d100（1〜84 五大元素・85〜91 二重属性・92 アベレージ・ワン・93〜97 架空元素・98〜100 虚数）。系統に合う属性に寄る。非魔術師は回路の質がB以上なら「眠っている」属性を持つ */
 export function rollElement(cs) {
-  const D = cs.d; const n = d100(cs);
+  const D = cs.d; const r = mr(cs); const n = r.int(1, 100);
   D.elementRoll = n;
-  const rare = ELEMENT_ROLL.find(([max]) => n <= max)[1];
+  const kind = ELEMENT_ROLL2.find(([max]) => n <= max)[1];
   const pref = MAGECRAFT_FX[D.magecraft]?.element;
-  D.element = rare || (pref && FIVE.includes(pref) && cs.rng.chance(0.5) ? pref : FIVE[dN(cs, 5) - 1]);
-  if (!rare && pref === '虚数' && cs.rng.chance(0.3)) D.element = '虚数';
-  D.elementDormant = D.role === '非魔術師';
+  const five = () => (pref && FIVE.includes(pref) && r.chance(0.5) ? pref : FIVE[r.int(0, 4)]);
+  if (!kind) { D.element = five(); if (pref === '虚数' && r.chance(0.3)) D.element = '虚数'; }
+  else if (kind === '二重') { const a = five(); let b; do { b = FIVE[r.int(0, 4)]; } while (b === a); D.element = `${a}・${b}`; }
+  else D.element = kind;
+  D.elementDormant = !isMagusD(D);
   if (D.elementDormant && !['A', 'B'].includes(D.quality)) D.element = null; // 素質の無い一般人は属性を持たない
-  D.sealed = !D.elementDormant && ['架空元素', '虚数'].includes(D.element) && cs.rng.chance(SEALED.chanceRare); // 稀な属性：封印指定
+  D.sealed = !D.elementDormant && ['架空元素', '虚数'].includes(D.element) && r.chance(SEALED.chanceRare); // 稀な属性：封印指定
+  D.rolledElement = D.element;
 }
 export const elementLabel = (D) => (D.element ? `${D.element}${D.elementDormant ? '（眠っている）' : ''}` : 'なし');
+/** 稀な人（特性が3つ）：名門の魔術家・アベレージ・ワン・架空元素・虚数・封印指定 */
+export const isRare = (D) => D.family === '名門の魔術家' || [AVERAGE_ONE, '架空元素', '虚数'].includes(D.rolledElement) || !!D.sealed;
+/** 魔術特性（2つ。稀な人は3つ）。系統に合う特性が出やすい */
+export function rollTraits(cs) {
+  const D = cs.d; const r = mr(cs);
+  const n = isRare(D) ? TRAIT_COUNT.rare : TRAIT_COUNT.normal;
+  const fit = SYSTEM_TRAITS[D.magecraft] || [];
+  D.traits = []; D.traitRerolled = false;
+  while (D.traits.length < n) {
+    const pool = (fit.length && r.chance(TRAIT_FIT) ? fit : TRAIT_NAMES).filter((t) => !D.traits.includes(t));
+    D.traits.push(r.pick(pool.length ? pool : TRAIT_NAMES.filter((t) => !D.traits.includes(t))));
+  }
+}
+/** 特性を1つだけ選び直す（1回まで） */
+export function rerollTrait(cs, i) {
+  const D = cs.d; if (D.traitRerolled || !D.traits?.[i]) return false;
+  const pool = TRAIT_NAMES.filter((t) => !D.traits.includes(t));
+  D.traits[i] = mr(cs).pick(pool); D.traitRerolled = true; return true;
+}
+/** 魔術刻印：名門の魔術家＝必ず／傍流・没落した名家＝半分。家の系統の刻印 */
+export function rollCrest(cs) {
+  const D = cs.d; const r = mr(cs);
+  const can = isMagusD(D) && D.familyMagic && (CREST.always.includes(D.family) || (CREST.half.includes(D.family) && r.chance(0.5)));
+  D.crest = can ? D.familyMagic.system : null;
+  D.crestMissed = !D.crest && isMagusD(D) && CREST.half.includes(D.family);
+}
 /** 起源：魂の根にある性質（1d12） */
-export function rollOrigin(cs) { const keys = Object.keys(ORIGINS); cs.d.soulOrigin = keys[dN(cs, keys.length) - 1]; }
+export function rollOrigin(cs) { const keys = Object.keys(ORIGINS); cs.d.soulOrigin = keys[mr(cs).int(0, keys.length - 1)]; }
+/** 魔術の画面のダイスをまとめて振る */
+export function rollMagic(cs) {
+  const D = cs.d;
+  rollFamilyMagic(cs); rollOwnMagic(cs); rollElement(cs); rollTraits(cs); rollCrest(cs); rollOrigin(cs);
+  D.magicRolled = true;
+  note(cs, `魔術：${D.familyMagic ? `家系 ${D.familyMagic.system}／` : ''}${D.magicBase ? `${D.magicBase}・${D.magecraft}／` : ''}属性 ${elementLabel(D)}／特性 ${D.traits.join('・')}${D.crest ? '／刻印あり' : ''}`);
+}
+/** 家名（刻印の文）：「桐生 湊」→ 桐生、「アーサー・グレイ」→ グレイ */
+export const familyName = (D) => { const n = String(D.name || ''); return n.includes('・') ? n.split('・').pop() : n.split(/\s+/)[0] || ''; };
+/** 技能のポイント（3＋家柄の機会・暮らしの余裕・巡り合わせ・余暇。上限6） */
+export const skillPoints = (D) => { const p = effParams(D); return pointParts((k) => (p[k] ?? 0) >= 61, D.extraRoles || []); };
 /** スキルに「超能力」「任意の能力」があるか（異能の詳細を決める） */
 export const hasAbilitySkill = (cs) => cs.d.skills.some((s) => /^(超能力|任意の能力)/.test(skillName(s)));
 export function rollAbility(cs) { const keys = Object.keys(ABILITIES); cs.d.ability = keys[dN(cs, keys.length) - 1]; }
 export function syncAbility(cs) {
   if (hasAbilitySkill(cs)) { if (!cs.d.ability) { rollAbility(cs); if (cs.d.role !== '非魔術師' && !cs.d.sealed && cs.rng.chance(SEALED.chanceAbility)) { cs.d.sealed = true; cs.d.sealedByAbility = true; } } }
   else { cs.d.ability = null; if (cs.d.sealedByAbility) { cs.d.sealed = false; cs.d.sealedByAbility = false; } }
+}
+/** 職業（追加ロール）の能力値の補正の合計。1つの能力値は+15まで（マイナスはそのまま） */
+export function roleBonus(roles) {
+  const out = {};
+  for (const r of roles || []) for (const [k, v] of Object.entries(EXTRA_ROLES[r]?.bonus || {})) out[k] = (out[k] || 0) + v;
+  for (const k of Object.keys(out)) out[k] = Math.min(ROLE_BONUS_CAP, out[k]);
+  return out;
+}
+/** 補正を足した能力値（振った値 D.params はそのまま残す） */
+export function effParams(D) {
+  const b = roleBonus(D.extraRoles); const out = {};
+  for (const [k, v] of Object.entries(D.params || {})) out[k] = clamp(v + (b[k] || 0), 1, 100);
+  return out;
 }
 export function rollExtraRole(cs) {
   const keys = Object.keys(EXTRA_ROLES); let k;
@@ -137,7 +225,7 @@ export function rollSkills(cs) {
 export const skillName = (s) => RAW_SKILLS[(s.idx + s.shift + RAW_SKILLS.length) % RAW_SKILLS.length];
 function rankSkill(cs, s) {
   const perk = perkOfSkill(skillName(s));
-  const p = cs.d.params[PERK_PARAM[perk]] ?? 50;
+  const p = effParams(cs.d)[PERK_PARAM[perk]] ?? 50;
   s.rank = clamp(d100(cs) + Math.round((p - 50) * 0.3), 1, 100);
 }
 /** 指示書の付記：ダイス目のスキルを上か下に1つずらせる */
@@ -171,7 +259,7 @@ export function rerollOne(cs, kind) {
 // ---------- Aの救済 ----------
 export function hasA(cs) {
   const D = cs.d;
-  return D.quality === 'A' || D.quantity === 'A' || Object.values(D.params).some((v) => v >= 81) || D.skills.some((s) => s.rank >= 81);
+  return D.quality === 'A' || D.quantity === 'A' || Object.values(effParams(D)).some((v) => v >= 81) || D.skills.some((s) => s.rank >= 81);
 }
 /** 救済：いずれか1つをAにする（target：'質' / '量' / 能力名 / 'skill:0' など） */
 export function rescueA(cs, target) {
@@ -197,13 +285,15 @@ export function toMasterText(cs) {
   const lines = [
     '[マスター]', `ID: ${D.id || `pc_${cs.seed.toLowerCase()}`}`, `名前: ${D.name || '名無しのマスター'}`, `性別: ${D.gender}`, `年齢: ${D.age}`, `出身地: ${D.birthplace}`,
     D.appearance ? `容姿: ${D.appearance}` : null, `属性: ${D.law}・${D.good}`, `所属: ${affil}`, `所属タグ: ${tags}`,
-    `魔術系統: ${D.magecraft}`, D.element ? `魔術属性: ${elementLabel(D)}` : null, D.soulOrigin ? `起源: ${D.soulOrigin}` : null, D.ability ? `異能: ${D.ability}` : null, D.sealed ? '封印指定: はい' : null, D.race && D.race !== '人間' ? `種族: ${D.race}` : null, D.realAge ? `稼働年数: ${D.realAge}` : null, Object.keys(D.roleDetail || {}).length ? `追加ロールの詳細: ${Object.entries(D.roleDetail).map(([k, v]) => `${k}=${v}`).join(', ')}` : null, D.weapon ? `得物: ${ITEMS[D.weapon]?.name || D.weapon}` : null, `魔術回路: 質${D.quality} 量${D.quantity}`,
-    `能力: ${Object.entries(D.params).map(([k, v]) => `${k}${R(v)}`).join(' ')}`,
+    D.magicBase ? `魔術基盤: ${D.magicBase}` : null, `魔術系統: ${D.magecraft}`, D.element ? `魔術属性: ${elementLabel(D)}` : null, D.traits?.length ? `魔術特性: ${D.traits.join(', ')}` : null, D.crest ? `魔術刻印: ${D.crest}` : null, D.familyMagic ? `家系の魔術: ${D.familyMagic.base}／${D.familyMagic.system}` : null, D.soulOrigin ? `起源: ${D.soulOrigin}` : null, D.ability ? `異能: ${D.ability}` : null, D.sealed ? '封印指定: はい' : null, D.race && D.race !== '人間' ? `種族: ${D.race}` : null, D.realAge ? `稼働年数: ${D.realAge}` : null, Object.keys(D.roleDetail || {}).length ? `追加ロールの詳細: ${Object.entries(D.roleDetail).map(([k, v]) => `${k}=${v}`).join(', ')}` : null, D.weapon ? `得物: ${ITEMS[D.weapon]?.name || D.weapon}` : null, `魔術回路: 質${D.quality} 量${D.quantity}`,
+    `能力: ${Object.entries(effParams(D)).map(([k, v]) => `${k}${R(v)}`).join(' ')}`,
     `役割: ${D.role}`, `追加ロール: ${D.extraRoles.join(', ')}`, `運命: ${D.fate}${D.fateDetail?.length ? `（${D.fateDetail.join('・')}）` : ''}`,
     `ビッグファイブ: ${big}`, `類型: ${D.archetypes.join(', ')}`, `求めるもの: ${D.desires.join(', ')}`, `恐怖症: ${D.fears.join(', ')}`,
     `パーク: ${Object.entries(perks).map(([k, v]) => `${k}:${R(v)}`).join(', ')}`,
+    `特技: ${D.skills.map((s) => `${skillName(s)}:${R(s.rank)}`).join(', ')}`, // 技能の元（core/skills.js）
+    D.skillPts ? `技能ポイント: ${Object.entries(D.skillPts).filter(([, v]) => v > 0).map(([k, v]) => `${k}+${v}`).join(', ') || 'なし'}` : null, // 技能に割り振ったポイント（無ければ自動）
     art ? `戦闘術: ${artLabel(art)}` : null,
-    `武術の素養: ${ART_APT.names[aptFromParams(D.params, hash, art)]}`, // 隠れた武術の才（DESIGN.md 86節）
+    `武術の素養: ${ART_APT.names[aptFromParams(effParams(D), hash, art)]}`, // 隠れた武術の才（DESIGN.md 86節）
     D.wish ? `願い: ${D.wish}` : null, `一人称: ${D.firstPerson || '私'}`, '令呪: 3',
     D.servantId ? `サーヴァント: ${D.servantId}` : null, D.summon ? `召喚: ${D.summon}` : null,
     D.origin === '巻き込まれ' ? '出自: 巻き込まれ' : null,
@@ -229,7 +319,7 @@ export function draftLook(cs) {
   const D = cs.d; const r = cs.rng;
   const hair = RACES[D.race]?.look || r.pick(LOOKS.hair[D.gender] || LOOKS.hair.その他);
   const role = (D.extraRoles || []).find((x) => LOOKS.clothes[x]);
-  const money = D.params.金 ?? 50;
+  const money = effParams(D).金 ?? 50;
   const cloth = role ? LOOKS.clothes[role] : money >= 70 ? LOOKS.rich : money <= 25 ? LOOKS.poor : LOOKS.clothes.default;
   const extra = (D.archetypes || []).includes('笑っている人') ? '。いつも口元に笑みを浮かべている' : (D.archetypes || []).includes('風格ある人') ? '。立ち姿に不思議な風格がある' : '';
   return `${hair}に${r.pick(LOOKS.eyes)}。${cloth}を身につけている${extra}`;

@@ -46,6 +46,14 @@ export const MAGECRAFT_FX = {
   '魔術使い（銃器・爆薬併用）': { power: 0.5, prof: { ambush: 0.3 }, element: '火', note: '魔術を道具と割り切り、銃や爆薬と組み合わせる' },
   使い魔の術: { famPlus: 1, prof: { observe: 0.2 }, element: '風', note: '使い魔を使役する。一体多く放てる' },
   呪符術: { prof: { scheme: 0.3, ambush: 0.2 }, element: '火', note: '札に術を込めて投げる。仕込みと罠が得意' },
+  // 2026-12-07 追加（MAGECRAFT_DRAFT 第2節・11-4・11-7）
+  カバラ: { craftPlus: 1, prof: { magic: 0.2 }, element: '地', note: '数と文字と生命の樹。土くれの従者（ゴーレム）も作る' },
+  'アストロロジー（占星術）': { intelMul: 1.08, prof: { observe: 0.3 }, element: '空', note: '星の巡りから運命と先を読む' },
+  '黒魔術（ウィッチクラフト）': { heal: 1, power: 0.3, element: '水', note: '薬と呪い。古い魔女の知恵' },
+  召喚術: { famPlus: 1, bondMul: 1.1, element: '空', note: '霊や幻獣を喚び出し、契約を結ぶ' },
+  祈祷と癒し: { heal: 2, element: '水', note: '祈りで癒し、祓う' },
+  修験道: { prof: { body: 0.2 }, heal: 1, element: '地', note: '山に籠もり、身体ごと験力を練る' },
+  呪術: { curse: true, element: '地', note: '術者の肉体を組み替えて現象を起こす。英霊の対魔力で減らないが、使うたびに身体を削る' },
   魔術使い: { prof: { ambush: 0.2 }, note: '実用一辺倒の魔術' },
   魔術: { note: '修めた魔術' },
 };

@@ -6,7 +6,7 @@
 //   シードから決まるので、同じシードなら同じ顔ぶれになる。
 // =============================================================
 import { RNG } from './rng.js';
-import { newSheet, rollBirth, rollName, rollCircuits, rollParams, rollRole, rollExtraRole, rollSkills, rollFate, rollInner, draftLook, draftWish, draftMemo, toMasterText } from './charmake.js';
+import { newSheet, rollBirth, rollName, rollCircuits, rollParams, rollRole, rollMagic, rollExtraRole, rollSkills, rollFate, rollInner, draftLook, draftWish, draftMemo, toMasterText } from './charmake.js';
 import { parseSettings } from './parser.js';
 import { RACES } from '../data/race.js';
 
@@ -47,7 +47,9 @@ export function randomMasterText(seed, idx, servantId, summon, opt = {}) {
   if (cs.d.gender === 'その他' && cs.rng.chance(0.5)) cs.d.gender = cs.rng.pick(['男', '女']);
   if (opt.femaleChance && cs.d.gender === '男' && new RNG(`${seed}::empress${idx}`).chance(opt.femaleChance)) cs.d.gender = '女'; // 大アルカナ「3 女帝」：女性のマスターが多い（専用の乱数）
   cs.d.name = rollName(cs, cs.rng.chance(0.3) ? '出身地' : '日本');
-  rollCircuits(cs); rollParams(cs); rollRole(cs);
+  rollCircuits(cs); rollParams(cs); rollRole(cs, { magic: false });
+  if (cs.d.role === '非魔術師') cs.d.role = '魔術使い'; // 非魔術師はマスターとしては不利すぎるので、NPCは「魔術使い」以上に（巻き込まれは主人公だけの楽しみ）
+  rollMagic(cs);
   rollExtraRole(cs); cs.d.extraRoles = [cs.d.rolledRole];
   rollSkills(cs); rollFate(cs); rollInner(cs);
   cs.d.appearance = draftLook(cs); cs.d.wish = draftWish(cs); cs.d.memo = draftMemo(cs);

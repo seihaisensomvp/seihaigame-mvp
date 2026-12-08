@@ -12,6 +12,7 @@ import { raceOf } from '../data/race.js';
 import { ITEMS } from '../data/equipment.js';
 import { RANK_VALUE, RANK_PLUS, RANK_MINUS } from '../data/rules.js';
 import { parseArt, parseApt } from './arts.js';
+import { parseTokugi } from './skills.js';
 
 // ---------- ランク解析 ----------
 /** 'A+' → 5.5 / 'EX' → 7 / '4' → 4 / 解析不能 → null */
@@ -428,6 +429,7 @@ function parseProfile(raw) {
     favWeather: splitList(raw.favWeather ?? all(raw, ['得意天候'])),
     aptitude: splitList(raw.aptitude ?? all(raw, ['素質'])),        // マスターの素質：魔術／武術／策謀／隠密
     teach: splitList(raw.teach ?? all(raw, ['指導'])),               // 英霊の指導できる分野
+    forte: splitList(raw.forte ?? all(raw, ['得意技能'])),          // マスターの技能を手伝える技能（空なら core/skills.js forteOf が自動で決める）
     obsession: first(raw, ['obsession', '執着']) || null,           // 強い／普通／弱い
     romance: first(raw, ['romance', '恋愛']) || null,               // 可／不可（未設定なら年齢などから）
     fame: first(raw, ['fame', '知名度']) || null,
@@ -538,8 +540,14 @@ export function normalizeMaster(raw, i = 0, warnings = []) {
     servantId: first(raw, ['servantId', 'サーヴァント', '契約']) || null,
     magecraft: first(raw, ['magecraft', '魔術系統']) || '不明',
     element: first(raw, ['element', '魔術属性']) || null,             // 地／水／火／風／空／架空元素／虚数（「水（眠っている）」は素質のある一般人）
-    soulOrigin: first(raw, ['soulOrigin', '起源']) || null,          // 断絶／守護／探求…（魂の性質）
+    soulOrigin: first(raw, ['soulOrigin', '起源']) || null, // 断絶／守護／探求…（魂の性質）
+    magicBase: first(raw, ['magicBase', '魔術基盤']) || null,       // 西洋の理論魔術／東洋の思想魔術／信仰と祈り／土着のまじない／実用の魔術（無ければ系統から。core/mystic.js）
+    traits: Array.isArray(raw.traits) ? raw.traits : splitList(first(raw, ['traits', '魔術特性']) || ''), // 魔術特性（強化・流動…）
+    crest: first(raw, ['crest', '魔術刻印']) || null,                // 刻印の系統（無ければ刻印なし）
+    familyMagic: first(raw, ['familyMagic', '家系の魔術']) || null,  // 「西洋の理論魔術／錬金術」
+    skillPts: raw.skillPts && typeof raw.skillPts === 'object' ? raw.skillPts : first(raw, ['skillPts', '技能ポイント']) == null ? null : Object.fromEntries(splitList(first(raw, ['skillPts', '技能ポイント']) || '').map((x) => x.match(/^(.+?)\s*[+＋]\s*(\d+)$/)).filter(Boolean).map((m) => [m[1].trim(), Number(m[2])])), // 技能に割り振ったポイント（無ければ null＝キャラシートから自動）
     ability: first(raw, ['ability', '異能']) || null,
+    tokugi: Array.isArray(raw.tokugi) ? raw.tokugi : parseTokugi(first(raw, ['tokugi', '特技'])), // 特技（キャラメイクの46スキルから。技能の元。core/skills.js）
     sealed: /^(はい|yes|true|1)/i.test(String(first(raw, ['sealed', '封印指定']) || '')), // 協会の封印指定を受けている
     race: first(raw, ['race', '種族']) || '人間',                  // 人間／ホムンクルス
     roleDetail: Object.fromEntries(splitList(first(raw, ['roleDetail', '追加ロールの詳細']) || '').map((x) => x.split(/[=＝]/).map((y) => y.trim())).filter((x) => x.length === 2)), // 学生=高校・運動部 など

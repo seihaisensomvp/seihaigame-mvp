@@ -31,6 +31,8 @@ import { vowLabel, vowDebug, VOW_TYPES } from '../core/vow.js';
 import { wishLabel, wishDebug } from '../core/wish.js';
 import { turnLabel, turnDebug, TURN_FX_HELP, TURN_WHEN_HELP } from '../core/turn.js';
 import { rulerLabel } from '../core/ruler.js';
+import * as CMD from '../core/command.js';
+import * as SK from '../core/skills.js'; // 技能・特技・英霊の得意技能
 import { PRESSURE_TEXT } from '../data/way.js';
 import { PRESSURE } from '../data/rules.js';
 
@@ -182,6 +184,8 @@ export function factionCards(state, opt) {
       ${(me || opt.spoiler) && (f.master.role || V_daily(f)) ? `<div class="f-sub">${f.master.role ? `役職：${esc(f.master.role)}` : ''}${f.master.role && V_daily(f) ? ' ／ ' : ''}${V_daily(f) ? `日常：${esc(f.master.dailyLife)}${f.dailyOff ? '（休んでいる）' : ''}` : ''}</div>` : ''}
       ${me ? playerGroups(state, f, opt, { bars, tagHtml }) : f.merged ? bars /* 再契約で合流した陣営：英霊の情報は合流先のカードにまとめる */ : `${bars}
       ${opt.spoiler || stage >= 3 ? servantTraitBlock(f) : ''}
+      ${seenMasterLine(f)}
+      ${(opt.spoiler || stage >= 3) && f.alive && SK.forteOf(f.servant).length ? `<div class="f-sub">得意技能：${esc(SK.forteOf(f.servant).join('・'))}（技能を手伝える）</div>` : ''}
       <div class="tags">${tagHtml}</div>
       ${relationBlock(state, f, opt)}
       ${enemyIntelBlock(state, f, stage, opt)}
@@ -193,6 +197,13 @@ export function factionCards(state, opt) {
 
 const ACT_LABEL = { 戦争: '聖杯戦争中', 睡眠: '睡眠中', 日常: '日常生活中' };
 const V_daily = (f) => f.master.dailyLife && f.master.dailyLife !== 'なし';
+/** 敵のマスター：見た技能・指揮（相手が技能で退いた・新しい戦い方を使ったのを見ると出る。MASTER_TEXT_DRAFT G） */
+function seenMasterLine(f) {
+  const parts = [];
+  if (f.skillSeen?.length) parts.push(`技能：${f.skillSeen.join('・')}（見た）`);
+  if (f.cmdSeen && (f.cmdSeen.tactics || f.cmdSeen.link)) parts.push(`指揮：${[f.cmdSeen.tactics ? `戦術 ${f.cmdSeen.tactics}以上` : '', f.cmdSeen.link ? `連携 ${f.cmdSeen.link}以上` : ''].filter(Boolean).join('・')}（見た）`);
+  return parts.length ? `<div class="f-sub">マスターの${esc(parts.join(' ／ '))}</div>` : '';
+}
 /** 英霊の燃費とクラスの得手不得手（文章） */
 function servantTraitBlock(f) {
   const fu = fuelInfo(f); const cp = classProfileText(f.servant);
@@ -263,6 +274,7 @@ function playerGroups(state, f, opt, { bars, tagHtml }) {
     <div class="bar bond"><i style="width:${w}%"></i><em style="left:50%"></em></div>${dlRows(G.bond)}${opt.stats ? `<div class="internal">絆の初期値：${(f.bondInit || []).map(([k, v]) => `${esc(k)} ${v >= 0 ? '+' : ''}${v}`).join('／')}</div>` : ''}`;
   }
   // 英霊
+  if (f.alive && SK.forteOf(f.servant).length) G.servant.push(R('得意技能', `${esc(SK.forteOf(f.servant).join('・'))}<br><small>技能を手伝える${f.discipleOf === f.servant.id ? '（師弟：手伝いが大きい）' : ''}${Object.keys(f.master.learnedFrom || {}).length ? ` ／ 教わった技能：${esc(Object.values(f.master.learnedFrom).flat().join('・'))}` : ''}</small>`, '得意技能'));
   if (alive) G.servant.push(R('得意な戦い方', `${esc(strategyLabel(f.servant) || '-')}<br><small>向いている方針をとると、攻撃・防御×${STRATEGY.fitMul}（${esc(strategyPolicies(f.servant).join('・') || '-')}）</small>`));
   if (supportOf(f.servant) > 0) G.servant.push(R('隊列', esc(`${f.servant.formation === '英霊前衛' ? '英霊前衛（マスター前衛にもできる）' : 'マスター前衛・英霊は後衛'}（支援${supportOf(f.servant)}／マスターの攻撃力${frontPower(f.master)}）`), '隊列'));
   if (f.split?.infil && f.infil) { const t = state.factions.find((x) => x.id === f.infil.target); const left = Math.max(0, Math.ceil((f.infil.until - state.phaseIndex) / PPD_V)); G.servant.push(R('潜入中', esc(`英霊は${t ? `${t.master.name}の陣営` : '敵の陣営'}に潜入中（期限まであと${left}日）。マスターは拠点でひとり`), '別行動')); }
@@ -276,6 +288,11 @@ function playerGroups(state, f, opt, { bars, tagHtml }) {
     if (f.master.sheet) {
       const ap = aptitudes(f.master);
       M.push(R('適性', esc(Object.entries(ap).map(([k, v]) => `${k}${v}`).join('・')), '適性'));
+      // 指揮（戦術・連携。MASTER_SYSTEM_DRAFT 3-1）：主人公（と検証の内部数値）だけ。ほかの陣営は「？」
+      if (f.id === state.playerId || opt.stats) M.push(R('指揮', `戦術 ${CMD.dots(CMD.tacticsLv(f))} ・ 連携 ${CMD.dots(CMD.linkLv(f))}<br><small>戦術：攻撃+${CMD.tacticsLv(f) * 2}%・退く成功+${CMD.tacticsLv(f) * 5}%${CMD.tacticsLv(f) >= 3 ? '・奇襲を見抜く' : ''} ／ 連携：被害−${CMD.linkLv(f) * 2}%・宝具+${CMD.linkLv(f) * 3}%（共に戦った回数 ${CMD.togetherCount(f)}）${CMD.commandActive(f) ? '' : ' ／ いまは効いていない（マスターと英霊が離れている）'}</small>`, '指揮'));
+      if (!(f.id === state.playerId || opt.stats)) M.push(R('指揮', f.cmdSeen ? [f.cmdSeen.tactics ? `戦術 ${f.cmdSeen.tactics}以上（見た）` : '', f.cmdSeen.link ? `連携 ${f.cmdSeen.link}以上（見た）` : ''].filter(Boolean).join(' ・ ') : '？', '指揮')); // 新しい戦い方を使ったのを見ると、その分だけ出る（MASTER_TEXT_DRAFT G）
+      if (f.id === state.playerId || opt.stats) { M.push(R('技能', `${esc(SK.skillLine(f.master))}<br><small>技能（得意なもの）。●が多いほど得意</small>`, '技能')); if (SK.tokugiOf(f.master).length) M.push(R('特技', esc(SK.tokugiLine(f.master)), '特技')); }
+      else M.push(R('技能', f.skillSeen?.length ? `${esc(f.skillSeen.join('・'))}（見た）` : '？', '技能')); // 相手が技能で退いたのを見ると出る
       const pk = Object.entries(f.master.sheet.perks).map(([k, v]) => `${k}${rankLetter(v)}`);
       if (pk.length) M.push(R('パーク', esc(pk.join('・')), 'パーク'));
       if (f.master.sheet.fate) M.push(R('運命', esc(`${f.master.sheet.fate.type}${f.master.sheet.fate.detail.length ? `（${f.master.sheet.fate.detail.join('・')}）` : ''}`), '運命'));

@@ -4,7 +4,12 @@
 // =============================================================
 import * as CM from '../core/charmake.js';
 import { PARAMS, EXTRA_ROLES, FATES, PERKS } from '../data/masterSheet.js';
-import { VOICE, VOICE_RESULT } from '../data/charmakeText.js';
+import { VOICE, VOICE_RESULT, MAGIC_TEXT as MT } from '../data/charmakeText.js';
+import { BASES, BASE_NAMES, TRAITS } from '../data/magecraft.js';
+import { SKILLS, SKILL_POINTS, SKILL_GROUPS } from '../data/skills.js';
+import * as MY from '../core/mystic.js';
+import * as SK from '../core/skills.js';
+import { parseSettings } from '../core/parser.js';
 import { ELEMENTS, MAGECRAFT_FX, ORIGINS, ABILITIES, term } from '../data/mystic.js';
 import { RACES } from '../data/race.js';
 import { ROLE_DETAIL, WEAPON_SETS } from '../data/roleDetail.js';
@@ -12,11 +17,13 @@ import { ITEMS } from '../data/equipment.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const R = CM.rankOf100;
+/** 用語の「？」（説明は glossary.js。押すといつもの吹き出しが出る） */
+const qm = (term) => `<button type="button" class="qm" data-term="${esc(term)}" aria-label="${esc(term)}とは">?</button>`;
 let cs = null; let opts = null; let root = null;
 
 /** キャラメイク画面を開く。opt = { servants: [{id,name,class}], onStart(text, servantId), onCopy(text) } */
 export function openCharmake(opt) {
-  opts = opt; cs = CM.newSheet(); root = document.getElementById('charmake');
+  opts = opt; cs = CM.newSheet(); root = document.getElementById('charmake'); lastStep = -1;
   root.hidden = false; document.body.classList.add('cm-open');
   render();
 }
@@ -37,11 +44,20 @@ function dice(el, finalText, ms = 520) {
 // ---------- 手順ごとの表示 ----------
 const done = () => {
   const D = cs.d;
-  return [!!D.family && !!D.name, !!D.quality, Object.keys(D.params).length === 10, !!D.role, D.extraRoles.length >= 2, D.skills.length === 3, !!D.fate, Object.keys(D.big5).length === 5, true][cs.step];
+  return [!!D.family && !!D.name, !!D.quality, Object.keys(D.params).length === 10, !!D.role, !!D.magicRolled, D.extraRoles.length >= 2, D.skills.length === 3, !!D.fate, Object.keys(D.big5).length === 5, true][cs.step];
 };
 const btn = (act, label, extra = '') => `<button class="cm-btn" data-act="${act}" ${extra}>${label}</button>`;
 const diceBtn = (act, label, first) => (first ? btn(act, `🎲 ${label}`, 'data-primary') : btn(`re:${act}`, `🎲 振り直す（残り${cs.rerolls}）`, cs.rerolls <= 0 ? 'disabled' : ''));
 
+/** 職業の補正の短い文（例：力+10・心+5） */
+const bonusText = (b) => Object.entries(b || {}).map(([k, v]) => `${k}${v > 0 ? '+' : '−'}${Math.abs(v)}`).join('・') || '補正なし';
+/** 追加ロールの段階：職業の補正で能力値がどう変わるか（例：力 C(58) ＋10 → B(68)） */
+function roleBonusHtml() {
+  const D = cs.d; const b = CM.roleBonus(D.extraRoles); const eff = CM.effParams(D);
+  const rows = Object.entries(b).filter(([k, v]) => v && D.params[k] != null)
+    .map(([k, v]) => `${k} ${R(D.params[k])}(${D.params[k]}) ${v > 0 ? '＋' : '−'}${Math.abs(v)} → <b>${R(eff[k])}(${eff[k]})</b>`);
+  return rows.length ? `<p class="cm-note cm-rolebonus">職業の補正（伸びやすさには効かない。1つの能力値は+15まで）：<br>${rows.join('<br>')}</p>` : '';
+}
 /** 追加ロールの段階：詳細（所属・宗派・扱う品など） */
 function roleDetailHtml() {
   const D = cs.d; CM.ensureRoleDetails(cs);
@@ -57,21 +73,59 @@ function weaponHtml() {
   const it = ITEMS[D.weapon];
   return `<label class="cm-field">得物 <select id="cmWeapon">${WEAPON_SETS[kind].map((id) => `<option value="${id}" ${id === D.weapon ? 'selected' : ''}>${esc(ITEMS[id].name)}</option>`).join('')}</select></label><p class="cm-note">${esc(kind)}の得物。${esc(it?.desc || '')}</p>`;
 }
-/** 役割の段階：魔術系統・魔術属性（選び直せる）と起源 */
-function mysticHtml() {
-  const D = cs.d; const magus = D.role !== '非魔術師';
-  const crafts = CM.MAGECRAFT[D.role] || [];
-  const elOpts = [...CM.FIVE, ...(['架空元素', '虚数'].includes(D.rolledElement || D.element) ? [D.rolledElement || D.element] : [])];
-  D.rolledElement ||= D.element;
-  const fx = MAGECRAFT_FX[D.magecraft]; const el = ELEMENTS[D.element]; 
+const fillT = (t, o) => Object.entries(o).reduce((x, [k, v]) => x.replaceAll(`{${k}}`, v), t);
+/** 魔術の画面で決めたものから、効き目の表（名前のある組み合わせ・噛み合い）を集める */
+const magicSrc = (D) => MY.sources({ magecraft: D.magecraft, magicBase: D.magicBase, element: D.element, elementDormant: D.elementDormant, traits: D.traits, crest: D.crest });
+/** 魔術の段階：家系の魔術・基盤・専攻（系統）・魔術属性・特性・刻印・起源（MAGECRAFT_DRAFT 11-3） */
+function magicHtml() {
+  const D = cs.d; const magus = D.role !== '非魔術師'; const fm = D.familyMagic;
+  const elOpts = [...CM.FIVE, ...(D.rolledElement && !CM.FIVE.includes(D.rolledElement) ? [D.rolledElement] : [])];
+  const fx = MAGECRAFT_FX[D.magecraft]; const el = ELEMENTS[D.element];
+  const src = magicSrc(D); const named = src.filter(([k, n]) => k === '魔術特性' && n.includes('（')).map(([, n]) => n.match(/（(.+)）/)[1]);
+  const elNote = D.element === 'アベレージ・ワン' ? MT.averageOne : String(D.element || '').includes('・') ? MT.dual : el?.note || '';
+  const firstEl = String(D.element || '').split('・')[0] === 'アベレージ・ワン' ? '五大元素' : String(D.element || '').split('・')[0];
   return `<div class="cm-mystic">
-    ${magus ? `<label class="cm-field">魔術系統 <select id="cmCraft">${crafts.map((x) => `<option ${x === D.magecraft ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-    ${fx ? `<p class="cm-note">${esc(fx.note)}</p>` : ''}` : ''}
-    ${D.element ? `<label class="cm-field">魔術属性 <select id="cmElement">${elOpts.map((x) => `<option ${x === D.element ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>${D.elementDormant ? '<small>（眠っている）</small>' : ''}</label>
-    <p class="cm-note">${esc(el?.note || '')}${D.elementDormant ? '。魔術師ではないが、回路の質が高い「素質のある一般人」。この属性はまだ眠っている（ゲームでは効かない）' : ''}${['架空元素', '虚数'].includes(D.rolledElement) ? `。d100で${D.elementRoll}――極めて稀な属性を引いた` : ''}</p>` : '<p class="cm-note">魔術属性：なし（魔術とは縁のない身体）</p>'}
+    <div class="cm-zone fixed"><p class="cm-zone-title">生まれで決まるもの</p>
+    <dl class="cm-result"><dt>家系の魔術${qm('家系の魔術')}</dt><dd class="dv">${esc(fm ? fm.system : 'なし')}</dd><dd class="sub">${esc(fm ? fillT(MT.familyHas, { 家系: D.family, 基盤: fm.base, 系統: fm.system }) : MT.familyNone)}</dd></dl>
+    ${magus ? `<dl class="cm-result"><dt>魔術基盤${qm('魔術基盤')}</dt><dd class="dv">${esc(D.magicBase)}</dd><dd class="sub">${esc(BASES[D.magicBase]?.note || '')}</dd></dl>` : ''}
+    ${D.crest ? `<dl class="cm-result"><dt>${esc(term('魔術刻印'))}${qm('魔術刻印')}</dt><dd class="dv">${esc(D.crest)}</dd><dd class="sub">${esc(fillT(MT.crestHas, { 家名: CM.familyName(D) }))}</dd></dl>` : D.crestMissed ? `<p class="cm-note">${esc(MT.crestMissed)}</p>` : ''}
+    </div>
+    <div class="cm-zone"><p class="cm-zone-title">選び直せるもの</p>
+    ${magus ? `<label class="cm-field">専攻（魔術系統）${qm('専攻（魔術系統）')} <select id="cmCraft">${(BASES[D.magicBase]?.systems || []).map((x) => `<option ${x === D.magecraft ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+    ${fx ? `<p class="cm-note">${esc(fx.note)}</p>` : ''}${fm && fm.system !== D.magecraft ? `<p class="cm-note">${esc(fillT(MT.familyOther, { 系統: fm.system }))}</p>` : ''}` : ''}
+    ${D.element ? `<label class="cm-field">魔術属性${qm('魔術属性')} <select id="cmElement">${elOpts.map((x) => `<option ${x === D.element ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>${D.elementDormant ? '<small>（眠っている）</small>' : ''}</label>
+    <p class="cm-note">${esc(elNote)}${D.elementDormant ? '。魔術師ではないが、回路の質が高い「素質のある一般人」。この属性はまだ眠っている（ゲームでは効かない）' : ''}${['架空元素', '虚数', 'アベレージ・ワン'].includes(D.rolledElement) || String(D.rolledElement || '').includes('・') ? `。d100で${D.elementRoll}――稀な属性を引いた` : ''}</p>` : `<p class="cm-note">魔術属性${qm('魔術属性')}：なし（魔術とは縁のない身体）</p>`}
+    ${(D.traits || []).map((t, i) => `<dl class="cm-result"><dt>魔術特性${i + 1}${i === 0 ? qm('魔術特性') : ''}</dt><dd class="dv">${esc(t)}${TRAITS[t]?.alias ? `（${esc(TRAITS[t].alias)}）` : ''}</dd><dd class="sub">${esc(TRAITS[t]?.note || '')}${qm(`特性・${t}`)} ${btn(`trait:${i}`, '🎲', D.traitRerolled ? 'disabled' : '')}</dd></dl>`).join('')}
+    <p class="cm-note">${esc(magus ? (D.traits?.length && D.element ? fillT(MT.trait, { 属性: firstEl, 特性: D.traits[0] }) : '') : MT.traitDormant)}</p>
+    ${magus ? named.map((n) => `<p class="cm-note">${esc(fillT(MT.named, { 名前: n }))}</p>`).join('') : ''}
+    ${magus && src.some(([k]) => k === '噛み合い') ? `<p class="cm-note">${esc(MT.mesh)}</p>` : ''}
+    <p class="cm-note">専攻・属性は選び直してもよい（属性は、稀な属性を引いた時だけそれも選べる）。特性は🎲で1つだけ振り直せる。</p>
+    </div>
     <dl class="cm-result"><dt>${esc(term('起源'))}</dt><dd class="dv">？？？</dd><dd class="sub">魂の奥に眠っている。本人も知らない。――目覚めるのは、命が尽きかけた時かもしれない</dd></dl>
     ${D.sealed ? `<p class="cm-note cm-warn">⚠ ${esc(term('封印指定'))}：稀な力を持つがゆえに、${esc(term('協会'))}から封印指定を受けている。戦争の途中で${esc(term('執行者'))}に狙われる</p>` : ''}
-    <p class="cm-note">魔術系統と属性は、ここで選び直してもよい（属性は、稀な属性を引いた時だけそれも選べる）。</p>
+  </div>`;
+}
+/** 特技の段階：技能のポイント（人生の前提：機会と余暇）。誰でも使える技能にだけ振れる */
+function baseMaster() {
+  try { const m = parseSettings(CM.toMasterText(cs), 'master').masters[0]; if (m) m.skillPts = {}; return m; } catch { return null; }
+}
+function pointsHtml() {
+  const D = cs.d; if (!D.skills.length) return '';
+  const P = CM.skillPoints(D); D.skillPts ||= {};
+  const m = baseMaster(); if (!m) return '';
+  const names = Object.keys(SKILLS).filter(SK.pointable);
+  const lv = Object.fromEntries(names.map((n) => [n, SK.skillLv(m, n)]));
+  // 合計や段階の上限を超えていたら、後ろから減らす
+  for (const n of Object.keys(D.skillPts)) D.skillPts[n] = Math.max(0, Math.min(D.skillPts[n], 4 - (lv[n] ?? 4)));
+  let used = Object.values(D.skillPts).reduce((a, b) => a + b, 0);
+  for (const n of Object.keys(D.skillPts).reverse()) while (used > P.total && D.skillPts[n] > 0) { D.skillPts[n]--; used--; }
+  const left = P.total - used;
+  const formula = `${SKILL_POINTS.base}${P.parts.map((p) => `＋${p.key}1`).join('')}＝${P.total}`;
+  return `<div class="cm-points">
+    <p class="cm-flavor">${esc(fillT(MT.pointsHead, { 式: formula }))}（残り ${left}）</p>
+    ${P.parts.length ? `<p class="cm-note">${P.parts.map((p) => `${esc(p.key)}「${esc(p.text)}」`).join('<br>')}</p>` : ''}
+    ${SKILL_GROUPS.filter((g) => names.some((n) => SKILLS[n].g === g)).map((g) => `<div class="cm-ptgroup">${esc(g)}</div><div class="cm-ptlist">${names.filter((n) => SKILLS[n].g === g).map((n) => { const a = D.skillPts[n] || 0; return `<div class="cm-pt"><span>${esc(n)}${qm(n)} <small>${SK.dots4(Math.min(4, lv[n] + a))}${a ? ` ＋${a}` : ''}</small></span>${btn(`pt:${n}:-1`, '−', a > 0 ? '' : 'disabled')}${btn(`pt:${n}:1`, '＋', left > 0 && lv[n] + a < 4 ? '' : 'disabled')}</div>`; }).join('')}</div>`).join('')}
+    <p class="cm-note">${esc(MT.pointsNote)}</p>
   </div>`;
 }
 /** スキルの段階：異能の詳細（超能力・任意の能力が出た時） */
@@ -107,17 +161,22 @@ function stepBody() {
     case '役割': return `
       <p class="cm-flavor">あなたは魔術の世界の、どこに立っているのか。魔術回路と家系がダイスに乗る。</p>
       <div class="cm-rolls">${diceBtn('role', '役割を振る（1d100：61〜魔術師／31〜魔術使い／〜30非魔術師）', !D.role)}</div>
-      ${D.role ? `<div class="cm-big one"><div><small>${D.roleRoll}</small><b class="dv">${esc(D.role)}</b><em>${esc(D.magecraft)}</em></div></div>${mysticHtml()}` : ''}`;
+      ${D.role ? `<div class="cm-big one"><div><small>${D.roleRoll}</small><b class="dv">${esc(D.role)}</b></div></div><p class="cm-note">${esc(VOICE_RESULT.role[D.role])}</p>` : ''}`;
+    case '魔術': return `
+      <p class="cm-flavor">家に伝わる魔術と、あなたが修めた魔術。属性と、その力の向き（特性）。家系と出身地がダイスに乗る。</p>
+      <div class="cm-rolls">${diceBtn('magic', '魔術を振る（家系の魔術・基盤・専攻・属性・特性・刻印）', !D.magicRolled)}</div>
+      ${D.magicRolled ? magicHtml() : ''}`;
     case '追加ロール': return `
       <p class="cm-flavor">表の顔、あるいは裏の顔。1つは自分で選び、もう1つはダイスに委ねる。</p>
-      <label class="cm-field">選ぶ <select id="cmRole1"><option value="">――</option>${Object.entries(EXTRA_ROLES).map(([k, r]) => `<option value="${esc(k)}" ${D.chosenRole === k ? 'selected' : ''}>${esc(k)}（${esc(r.note)}）</option>`).join('')}</select></label>
+      <label class="cm-field">選ぶ <select id="cmRole1"><option value="">――</option>${Object.entries(EXTRA_ROLES).map(([k, r]) => `<option value="${esc(k)}" ${D.chosenRole === k ? 'selected' : ''}>${esc(k)}（${esc(r.note)}／${esc(bonusText(r.bonus))}）</option>`).join('')}</select></label>
       <div class="cm-rolls">${diceBtn('xrole', 'もう1つ振る（1d18）', !D.rolledRole)}</div>
-      ${D.rolledRole ? `<dl class="cm-result"><dt>ダイス</dt><dd class="dv">${esc(D.rolledRole)}</dd><dd class="sub">${esc(EXTRA_ROLES[D.rolledRole].note)}</dd></dl>` : ''}
+      ${D.rolledRole ? `<dl class="cm-result"><dt>ダイス</dt><dd class="dv">${esc(D.rolledRole)}</dd><dd class="sub">${esc(EXTRA_ROLES[D.rolledRole].note)}（${esc(bonusText(EXTRA_ROLES[D.rolledRole].bonus))}）</dd></dl>` : ''}
+      ${roleBonusHtml()}
       ${roleDetailHtml()}`;
-    case 'スキル': return abilityHtml() + `
+    case '特技': return abilityHtml() + `
       <p class="cm-flavor">身につけた技を3つ。出た目のスキルは、◀▶で表の上下に1つずらしてもよい。同じ系統のスキルはパークにまとまる。</p>
       <div class="cm-rolls">${diceBtn('skills', 'スキルを振る（1d46×3）', !D.skills.length)}</div>
-      <div class="cm-skills">${D.skills.map((s, i) => `<div class="cm-skill"><button class="cm-mini" data-act="shift:${i}:-1" ${s.shift <= -1 ? 'disabled' : ''} aria-label="上にずらす">◀</button><span><b>${esc(CM.skillName(s))}</b><small>→ パーク「${esc(CM.perkOfSkill(CM.skillName(s)))}」${R(s.rank)}${D.skills.some((t, j) => j !== i && CM.perkOfSkill(CM.skillName(t)) === CM.perkOfSkill(CM.skillName(s))) ? '<em class="cm-dup">（ほかのスキルと同じパーク。◀▶でずらすと別のパークになります）</em>' : ''}</small></span><button class="cm-mini" data-act="shift:${i}:1" ${s.shift >= 1 ? 'disabled' : ''} aria-label="下にずらす">▶</button></div>`).join('')}</div>`;
+      <div class="cm-skills">${D.skills.map((s, i) => `<div class="cm-skill"><button class="cm-mini" data-act="shift:${i}:-1" ${s.shift <= -1 ? 'disabled' : ''} aria-label="上にずらす">◀</button><span><b>${esc(CM.skillName(s))}</b><small>→ パーク「${esc(CM.perkOfSkill(CM.skillName(s)))}」${R(s.rank)}${D.skills.some((t, j) => j !== i && CM.perkOfSkill(CM.skillName(t)) === CM.perkOfSkill(CM.skillName(s))) ? '<em class="cm-dup">（ほかのスキルと同じパーク。◀▶でずらすと別のパークになります）</em>' : ''}</small></span><button class="cm-mini" data-act="shift:${i}:1" ${s.shift >= 1 ? 'disabled' : ''} aria-label="下にずらす">▶</button></div>`).join('')}</div>${pointsHtml()}`;
     case '運命': return `
       <p class="cm-flavor">あなたの物語の、まだ書かれていない一行。</p>
       <div class="cm-rolls">${diceBtn('fate', '運命を振る（1d16＋追加ダイス）', !D.fate)}</div>
@@ -161,12 +220,13 @@ function voiceHtml() {
     extra.push(`最も秀でたるは「${best[0]}」（${PARAMS[best[0]]}）。最も欠けたるは「${worst[0]}」（${PARAMS[worst[0]]}）。`);
   }
   if (st === '役割' && D.role) extra.push(V.role[D.role]);
-  if (st === '役割' && D.soulOrigin) extra.push(`魂の奥に、まだ名もない${term('起源')}が眠っている。それが何かは――天の声にも、今は言えぬ。`);
-  if (st === '役割' && D.sealed) extra.push(`稀なる力は、狩る者を呼ぶ。${term('封印指定')}の身であることを、忘れるな。`);
-  if (st === 'スキル' && D.sealed && D.sealedByAbility) extra.push(`その異能は、${term('協会')}の目に留まった。――${term('封印指定')}。`);
-  if (st === 'スキル' && D.ability) extra.push(`異能「${D.ability}」――${ABILITIES[D.ability].note}。だが、その力には代償がある。`);
+  if (st === '魔術' && D.magicBase) extra.push(`${D.magicBase}――${BASES[D.magicBase].note}`);
+  if (st === '魔術' && D.soulOrigin) extra.push(`魂の奥に、まだ名もない${term('起源')}が眠っている。それが何かは――天の声にも、今は言えぬ。`);
+  if (st === '魔術' && D.sealed) extra.push(`稀なる力は、狩る者を呼ぶ。${term('封印指定')}の身であることを、忘れるな。`);
+  if (st === '特技' && D.sealed && D.sealedByAbility) extra.push(`その異能は、${term('協会')}の目に留まった。――${term('封印指定')}。`);
+  if (st === '特技' && D.ability) extra.push(`異能「${D.ability}」――${ABILITIES[D.ability].note}。だが、その力には代償がある。`);
   if (st === '追加ロール') for (const r of D.extraRoles) extra.push(`${r}――${EXTRA_ROLES[r].note}。`);
-  if (st === 'スキル') for (const s of D.skills) { const p = CM.perkOfSkill(CM.skillName(s)); extra.push(`${CM.skillName(s)}は「${p}」の技。${PERKS[p].note}。`); }
+  if (st === '特技') for (const s of D.skills) { const p = CM.perkOfSkill(CM.skillName(s)); extra.push(`${CM.skillName(s)}は「${p}」の技。${PERKS[p].note}。`); }
   if (st === '運命' && D.fate) extra.push(`${D.fate}――${FATES[D.fate].note}。`);
   if (st === '内面' && Object.keys(D.big5).length) extra.push('心の癖は、まだ誰にも見えない。――戦いの中で、それは性格や流儀として表れるだろう。');
   return `<div class="cm-voice"><b>天の声</b><p>${esc(VOICE[st] || '')}</p>${extra.map((t) => `<p class="r">${esc(t)}</p>`).join('')}</div>`;
@@ -183,12 +243,12 @@ function sheetHtml() {
       <dt>名前</dt><dd>${v(D.name)}</dd><dt>性別</dt><dd>${v(D.gender)}</dd>
       <dt>年齢</dt><dd>${D.age ? `${D.age}歳` : v()}</dd><dt>出身地</dt><dd>${v(D.birthplace)}</dd>
       <dt>家系</dt><dd>${v(D.family)}${D.race && D.race !== '人間' ? `（${esc(D.race)}）` : ''}</dd><dt>属性</dt><dd>${D.law ? `${esc(D.law)}・${esc(D.good)}` : v()}</dd>
-      <dt>魔術回路</dt><dd>${D.quality ? `質${D.quality} 量${D.quantity}` : v()}</dd><dt>役割</dt><dd>${D.role ? `${esc(D.role)}（${esc(D.magecraft)}）` : v()}</dd>
-      ${D.role ? `<dt>魔術属性</dt><dd>${esc(CM.elementLabel(D))}</dd><dt>${esc(term('起源'))}</dt><dd>？？？</dd>` : ''}${D.sealed ? `<dt>立場</dt><dd>${esc(term('封印指定'))}</dd>` : ''}${D.ability ? `<dt>異能</dt><dd>${esc(D.ability)}</dd>` : ''}
+      <dt>魔術回路</dt><dd>${D.quality ? `質${D.quality} 量${D.quantity}` : v()}</dd><dt>役割</dt><dd>${D.role ? `${esc(D.role)}${D.magicRolled ? `（${esc(D.magecraft)}）` : ''}` : v()}</dd>
+      ${D.magicRolled ? `${D.magicBase ? `<dt>魔術基盤</dt><dd>${esc(D.magicBase)}</dd>` : ''}<dt>魔術属性</dt><dd>${esc(CM.elementLabel(D))}</dd><dt>魔術特性</dt><dd>${esc((D.traits || []).join('・'))}</dd>${D.crest ? `<dt>${esc(term('魔術刻印'))}</dt><dd>${esc(D.crest)}</dd>` : ''}<dt>${esc(term('起源'))}</dt><dd>？？？</dd>` : ''}${D.sealed ? `<dt>立場</dt><dd>${esc(term('封印指定'))}</dd>` : ''}${D.ability ? `<dt>異能</dt><dd>${esc(D.ability)}</dd>` : ''}
     </dl>
     <div class="cm-sheet-sub">【パラメーター】</div>
-    <div class="cm-pgrid">${Object.keys(PARAMS).map((k) => `<span><small>${k}</small><b>${D.params[k] ? R(D.params[k]) : '－'}</b></span>`).join('')}</div>
-    <div class="cm-sheet-sub">【スキル → パーク】</div>
+    <div class="cm-pgrid">${Object.keys(PARAMS).map((k) => `<span><small>${k}</small><b>${D.params[k] ? R(CM.effParams(D)[k]) : '－'}</b></span>`).join('')}</div>
+    <div class="cm-sheet-sub">【特技 → パーク】</div>
     <p>${Object.keys(perks).length ? Object.entries(perks).map(([k, x]) => `${esc(k)}${R(x)}`).join('・') : '<i>――</i>'}</p>
     <div class="cm-sheet-sub">【立場と物語】</div>
     <p>追加ロール：${D.extraRoles.length ? esc(D.extraRoles.map((r) => (D.roleDetail?.[r] ? `${r}（${D.roleDetail[r]}）` : r)).join('・')) : '<i>――</i>'}${D.weapon ? `<br>得物：${esc(ITEMS[D.weapon]?.name || '')}` : ''}<br>運命：${D.fate ? `${esc(D.fate)}${D.fateDetail?.length ? `（${esc(D.fateDetail.join('・'))}）` : ''}` : '<i>――</i>'}</p>
@@ -198,8 +258,10 @@ function sheetHtml() {
   </div>`;
 }
 
+let lastStep = -1;
 function render() {
   const s = cs.step;
+  const keep = s === lastStep ? root.querySelector('.cm-body')?.scrollTop : null; // 同じ段階で描き直す時は、スクロールの位置を保つ（ポイントの＋−などで上に飛ばない）
   root.innerHTML = `<div class="cm-wrap" role="dialog" aria-modal="true" aria-label="キャラメイク">
     <header class="cm-head"><b>マスター作成</b><span class="cm-rr">振り直し 残り${cs.rerolls}</span><button class="cm-btn" data-act="close">閉じる</button></header>
     <ol class="cm-steps">${CM.STEPS.map((x, i) => `<li class="${i === s ? 'now' : i < s ? 'done' : ''}">${i + 1}.${x}</li>`).join('')}</ol>
@@ -209,7 +271,9 @@ function render() {
     </div>
     <footer class="cm-foot">${btn('back', '◀ 戻る', s === 0 ? 'disabled' : '')}${s < CM.STEPS.length - 1 ? btn('next', '次へ ▶', done() ? 'data-primary' : 'disabled') : ''}</footer>
   </div>`;
-  root.querySelector('.cm-steps li.now')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+  if (keep != null) root.querySelector('.cm-body').scrollTop = keep;
+  else { const li = root.querySelector('.cm-steps li.now'); const ol = li?.parentElement; if (li && ol) ol.scrollLeft = li.offsetLeft - (ol.clientWidth - li.offsetWidth) / 2; } // 段階が変わった時だけ、今の段階を横に寄せる
+  lastStep = s;
   // 振った項目だけ、ダイスの演出をする（1項目の振り直しなら、そのマスだけ）
   const only = typeof lastRolled === 'string' ? root.querySelector(`.cm-param[data-k="${lastRolled}"] .dv`) : null;
   (only ? [only] : lastRolled ? [...(root.querySelector('.cm-step')?.querySelectorAll('.dv') || [])] : []).forEach((el) => dice(el, el.textContent));
@@ -224,7 +288,7 @@ function syncInputs() {
   if (g('cmRace') && !g('cmRace').disabled) { const v = g('cmRace').value; if (v !== (D.race || '人間')) { D.race = v; if (D.family) { const R = RACES[v]; D.realAge = R?.realAge ? cs.rng.int(R.realAge[0], R.realAge[1]) : null; } } }
   if (g('cmGender')) D.gender = g('cmGender').value || (D.family ? D.gender : '');
   if (g('cmRole1')) { const v = g('cmRole1').value; D.chosenRole = v; D.extraRoles = [v, D.rolledRole].filter(Boolean); }
-  if (g('cmCraft')) D.magecraft = g('cmCraft').value;
+  if (g('cmCraft')) D.magecraft = g('cmCraft').value; // 基盤は生まれで決まる（選び直せない。2026-12-07 作者）
   if (g('cmElement')) D.element = g('cmElement').value;
   if (g('cmAbility')) D.ability = g('cmAbility').value;
   document.querySelectorAll('#charmake .cmRoleDetail').forEach((el) => { D.roleDetail ||= {}; D.roleDetail[el.dataset.role] = el.value; });
@@ -253,7 +317,10 @@ function act(a) {
   else if (a === 'circ') CM.rollCircuits(cs);
   else if (a === 'params') { CM.rollParams(cs); if (D.params.運 >= 61 && !cs.luckBonus) { cs.rerolls++; cs.luckBonus = true; } } // 運がB以上なら振り直し+1
   else if (a.startsWith('param:')) { CM.rollParam(cs, a.slice(6)); lastRolled = a.slice(6); }
-  else if (a === 'role') { CM.rollRole(cs); D.rolledElement = D.element; }
+  else if (a === 'role') { CM.rollRole(cs, { magic: false }); D.magicRolled = false; } // 役割が変わったら、魔術は振り直し
+  else if (a === 'magic') CM.rollMagic(cs);
+  else if (a.startsWith('trait:')) { CM.rerollTrait(cs, Number(a.slice(6))); }
+  else if (a.startsWith('pt:')) { const [, n, d] = a.split(':'); D.skillPts ||= {}; D.skillPts[n] = Math.max(0, (D.skillPts[n] || 0) + Number(d)); lastRolled = false; }
   else if (a === 'xrole') { CM.rollExtraRole(cs); D.extraRoles = [D.chosenRole, D.rolledRole].filter(Boolean); }
   else if (a === 'skills') CM.rollSkills(cs);
   else if (a.startsWith('shift:')) { const [, i, d] = a.split(':'); CM.shiftSkill(cs, Number(i), Number(d)); lastRolled = false; }
@@ -275,7 +342,7 @@ function act(a) {
 export function bindCharmake() {
   const el = document.getElementById('charmake');
   el.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b && b.dataset.act && !b.disabled) act(b.dataset.act); });
-  el.addEventListener('change', (e) => { if (['cmRole1', 'cmGender', 'cmRace', 'cmCraft', 'cmElement', 'cmAbility', 'cmWeapon'].includes(e.target.id) || e.target.classList.contains('cmRoleDetail')) { syncInputs(); render(); } });
+  el.addEventListener('change', (e) => { if (['cmRole1', 'cmGender', 'cmRace', 'cmBase', 'cmCraft', 'cmElement', 'cmAbility', 'cmWeapon'].includes(e.target.id) || e.target.classList.contains('cmRoleDetail')) { syncInputs(); render(); } });
   el.addEventListener('input', (e) => { if (e.target.id === 'cmName') { cs.d.name = e.target.value; const n = document.querySelector('.cm-step + .cm-sheet .cm-grid dd'); if (n) n.textContent = e.target.value || '――'; } });
   el.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
 }

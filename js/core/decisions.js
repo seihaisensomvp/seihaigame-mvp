@@ -101,6 +101,7 @@ const DEFS = [
       const per = r2(DR.trainBonusPer * R.mul * R.sv);
       const before = f.trainBonus || 0;
       f.trainBonus = r2(Math.min(DR.trainBonusMax, before + per)); f.trainReady = s.phaseIndex + DR.trainCooldown;
+      f.trainCount = (f.trainCount || 0) + 1; // 指揮：連携は修行2回＝共に戦った1回（案A）
       if (R.fatigue) f.fatigue = Math.min(100, (f.fatigue || 0) + R.fatigue);
       if (HOOKS.trainTalk) HOOKS.trainTalk(s, f, api, R); else api.emit(s, DECISION_TALK.train, {}, vars(s, f, api), 'decision-done', '', { factions: [f.id] });
       api.log(s, 'growth', `【修行：${R.key}】英霊の攻撃 +${Math.round(before * 100)}% → +${Math.round(f.trainBonus * 100)}%`, '', { factions: [f.id], lines: [R.text, isDisciple(f) ? '師事している：英霊の伸びとマスターの成長が大きい' : '師事していない：マスターの成長は控えめ'].filter(Boolean) });

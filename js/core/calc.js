@@ -10,6 +10,7 @@ import { POWER, MANA, COMBAT, EXISTENCE_TIER } from '../data/rules.js';
 import { raceOf } from '../data/race.js';
 import { techMystery } from './arts.js';
 import { MYSTERY } from '../data/arts.js';
+import { manaMaxPlus, regenPlus, hpPlus, isCurse } from './mystic.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -132,9 +133,9 @@ export function computeMaster(m) {
   const proficiency = r2(p.magic * 1.0 + p.scheme * 0.9 + p.ambush * 0.8 + p.terrain * 0.7 + p.body * 0.6);
   return {
     id: m.id,
-    manaMax: Math.round((40 + m.circuits.quantity * 15) * (raceOf(m)?.manaMul || 1)), // 種族
-    manaRegen: r2(3 + m.circuits.quality * 1.5),
-    maxHp: Math.round((20 + p.body * 4) * (raceOf(m)?.hpMul || 1)),
+    manaMax: Math.round((40 + m.circuits.quantity * 15) * (raceOf(m)?.manaMul || 1)) + manaMaxPlus(m), // 種族・魔術特性「転換」
+    manaRegen: r2(3 + m.circuits.quality * 1.5 + regenPlus(m)), // 魔術特性「吸収」
+    maxHp: Math.round((20 + p.body * 4) * (raceOf(m)?.hpMul || 1)) + hpPlus(m), // 属性の向き「地」
     proficiency,
     proficiencyBreakdown: [['魔術', p.magic], ['策謀', p.scheme], ['奇襲', p.ambush], ['環境利用', p.terrain], ['体術', p.body]],
     tier: EXISTENCE_TIER.human.tier,
@@ -153,8 +154,9 @@ export function humanVsServantGap(master, target, ctx = {}) {
   const g = COMBAT.gap; const p = master.prof;
   const bd = [['基礎（存在の格差）', g.base]];
   let v = g.base;
-  const magicEff = Math.max(0, p.magic - (target.combat.antiMagic || 0));
-  if (magicEff) { const d = magicEff * g.perMagic; v += d; bd.push([`魔術(対魔力${target.combat.antiMagic}で減衰)`, r2(d)]); }
+  const curse = isCurse(master); // 呪術：術者の肉体を組み替えて起こす現象なので、対魔力で減らない（2026-12-07 作者）
+  const magicEff = curse ? p.magic : Math.max(0, p.magic - (target.combat.antiMagic || 0));
+  if (magicEff) { const d = magicEff * g.perMagic; v += d; bd.push([curse ? '呪術（対魔力で減らない）' : `魔術(対魔力${target.combat.antiMagic}で減衰)`, r2(d)]); }
   if (ctx.ambush) { const d = p.ambush * g.perAmbush; v += d; bd.push(['奇襲成立', r2(d)]); }
   if (ctx.terrainMatch) { const d = p.terrain * g.perTerrain; v += d; bd.push(['地の利', r2(d)]); }
   const sc = p.scheme * g.perScheme; v += sc; bd.push(['策謀・下準備', r2(sc)]);

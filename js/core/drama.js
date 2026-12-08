@@ -38,6 +38,11 @@ import { wayClutch, wayPress } from './way.js';
 import { vowEnding } from './vow.js';
 import { wishEnding, riftMul } from './wish.js';
 import { turnEnding, turnAtk, turnDef, turnNpSealed, TURN_HOOKS } from './turn.js';
+import { forteOf, learnFromMaster, dots4 } from './skills.js';
+import { npcEscape, markSeen } from './skillcheck.js'; // 技能チェック「逃げる」：NPCも使う // 技能：英霊の得意技能・師から教わる
+import { cmdAtk, cmdDef, tacticsLv, dots, tacOk, tacOptions, tacBegin, tacAtk, tacDef, CMD_TACTICS } from './command.js'; // 指揮（戦術・連携）
+/** 兵法・統率を授けられる英霊（スキルに兵法・カリスマ・建国・軍略・使節、または教える分野に統率） */
+export const commanderServant = (sv) => (sv?.skills || []).some((k) => /兵法|カリスマ|建国|軍略|使節/.test(k.name)) || (sv?.teach || []).includes('統率');
 
 const r2 = (n) => Math.round(n * 100) / 100;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -112,6 +117,18 @@ export function battleStart(state, area, a, b, ambusher, api) {
   if (!cands.length || state.duel && [a.id, b.id].includes(state.duel.a) && [a.id, b.id].includes(state.duel.b)) return null;
   const [x, , y] = cands[0];
   if (x.id === state.playerId && state.encOrder?.at === state.phaseIndex && ['fight', 'ambush'].includes(state.encOrder.mode)) return null; // 主人公が挑んだ
+  // NPCが主人公から退く時：いちばん成功しやすい技能を使う（SKILLCHECK_DRAFT 第5節）。失敗すれば戦いになる
+  if (x.id !== state.playerId && y.id === state.playerId) {
+    const ne = npcEscape(state, x, y, api.S);
+    if (ne) {
+      if (!ne.ok) { api.log(state, 'system', `${x.master.name}の陣営は退こうとしたが、果たせなかった。`, `技能チェック【${ne.name}】段階${ne.lv} 対 難しさ${ne.d}：失敗`, { factions: [x.id, y.id] }); return null; }
+      markSeen(x, ne.name);
+      if (ne.help) api.intelEvent(state, y, x, 'contact', { amount: 0.8, inPerson: true }); // 相手の英霊が手を貸した：手の内が見える
+      api.log(state, 'narr', ne.line, `技能チェック【${ne.name}】段階${ne.lv}${ne.help ? `＋手伝い${ne.help.add}` : ''} 対 難しさ${ne.d}`, { factions: [x.id, y.id] });
+      api.retreat(state, x); willChange(x, WILL.delta.retreat / 2);
+      return x;
+    }
+  }
   const p = r2(clamp(0.5 + x.sc.combat.spd * 0.04, 0.2, 0.9));
   if (!state.rng.chance(p)) return null;
   say(state, api, FIX_TALK.flee, x, V(state, api, x, y, area), 'narr', `戦意${state._will[x.id]}＜${WILL.fleeAt}：戦わずに離脱（${p}）`, { factions: [x.id, y.id] });
@@ -274,7 +291,7 @@ function duelStyle(f) {
 export function masterDuel(state, area, a, b, api) {
   const { rng } = state;
   for (const x of [a, b]) x.record.mFights = (x.record.mFights || 0) + 1; // マスター自身が戦った（転機のきっかけ「マスターが戦った後」）
-  const pa = masterPower(a, area); const pb = masterPower(b, area);
+  const pa = r2(masterPower(a, area) + MY.duelPlus(a.master)); const pb = r2(masterPower(b, area) + MY.duelPlus(b.master)); // 魔術特性「束縛」：縫い止めて有利に
   say(state, api, MDUEL.talk.start, a, V(state, api, a, b, area), 'narr', `マスター戦：${a.master.name} 力${pa} vs ${b.master.name} 力${pb}`, { factions: [a.id, b.id], area: area.id });
   let result = null;
   for (let round = 1; round <= MDUEL.rounds && !result; round++) {
@@ -356,8 +373,8 @@ export function combatMul(state, atk, def, area) {
   const DF = diffOf(state);
   const dm = atk.id === state.playerId ? DF.playerAtk : def.id === state.playerId ? DF.enemyAtk : 1; // 難易度
   const gr = atk.id === state.playerId && state.intel[atk.id]?.[def.id]?.guess === def.servant.name ? FAME.guessAtk : 1; // 真名の推測が当たっている
-  const ta = (tacticOf(state, atk).atk || 1) * gr * CA.frenzyMul(state, atk) * riftMul(atk) * turnAtk(atk) * SIG.loyalMul(atk) * RL.bindMul(state, atk) * SIG.enchantMul(state, atk); // エンチャント（バーナム） // 絆の強化（ペルディッカス）・狂化・願いの溝（P5-1）・転機（P5-2）
-  const td = (tacticOf(state, def).def || 1) * turnDef(def) * SIG.loyalMul(def) * SIG.enchantMul(state, def); // 戦い方・転機（P5-2）
+  const ta = (tacticOf(state, atk).atk || 1) * gr * CA.frenzyMul(state, atk) * riftMul(atk) * turnAtk(atk) * SIG.loyalMul(atk) * RL.bindMul(state, atk) * SIG.enchantMul(state, atk) * cmdAtk(atk) * tacAtk(state, atk); // 指揮：戦術・戦い方（陣形・癖読み） // エンチャント（バーナム） // 絆の強化（ペルディッカス）・狂化・願いの溝（P5-1）・転機（P5-2）
+  const td = (tacticOf(state, def).def || 1) * cmdDef(def) * tacDef(state, def) * turnDef(def) * SIG.loyalMul(def) * SIG.enchantMul(state, def); // 戦い方・転機（P5-2）
   return r2((A.atk * wm * fm * dm * ta) / (D.def * td));
 }
 export const fortRegen = (f) => (f.location === f.home && f.fort ? FORT.levels[f.fort].regen : 0);
@@ -883,6 +900,12 @@ registerDecision({ key: '英霊に師事する', cat: '強化', desc: (s, f) => 
     revealTalent(s, f, api); // 鑑識眼：隠れた素質を見抜く
     api.emit(s, DISCIPLE.talk.accept, { tone: toneOf(f) }, V(s, api, f), 'decision-done', `弟子入りを認められた（見込み${Math.round(p * 100)}%・英霊の構え：${st}）`, { factions: [f.id], important: true });
     growth(s, f, api, DISCIPLE.oneTimeMul * DISCIPLE.stances[st].bonus); api.bondChange(s, f, 6, '弟子入り', api);
+    if (f.id === s.playerId && forteOf(f.servant).length) api.log(s, 'growth', `（師弟になった。${api.S(f)}の得意技能――${forteOf(f.servant).join('・')}――は、手を借りると2段上がる。修行で教わることもある）`, '', { factions: [f.id] }); // 一度だけの案内（師事は一度きり）
+    // 兵法・統率の英霊に師事が認められた：戦術+1（案C。MASTER_TEXT_DRAFT K）
+    if (!f.tacticsGift && commanderServant(f.servant)) {
+      const before = tacticsLv(f); f.tacticsGift = true; const after = tacticsLv(f);
+      api.log(s, 'growth', `${api.S(f)}は、卓の上に石を並べてみせた。――どこに立ち、どこを捨て、いつ退くか。${f.master.name}は、${api.S(f)}から兵法を授かった。`, `戦術 ${dots(before)} → ${dots(after)}`, { factions: [f.id], important: true });
+    }
   } }, '陣地を作成する');
 registerDecision({ key: '魔術工房を構える', cat: '強化', desc: `拠点に魔術工房（陣地「結界」）を構える。魔力${FORT.manaPer}を使う。段階的に強化できる`,
   cond: (s, f) => {
@@ -1011,7 +1034,12 @@ function assassinateOverseer(s, f, api) {
 }
 
 // ---------- 既存の選択・決断への追加 ----------
-HOOKS.afterTrain = (s, f, api, mul) => growth(s, f, api, mul);
+HOOKS.afterTrain = (s, f, api, mul) => {
+  growth(s, f, api, mul);
+  // 師事している英霊との修行：得意技能を教わることがある（30%×教わってからの修行の回数。1騎から2つまで。MASTER_TEXT_DRAFT K）
+  const L = learnFromMaster(s, f);
+  if (L) api.log(s, 'growth', `――稽古の終わりに、${api.S(f)}はもうひとつ、手ほどきをした。${f.master.name}は【${L.name}】${L.first ? 'を、初めて身につけた。' : 'のこつを掴んだ。'}`, `得意技能を教わった：${L.name} ${dots4(L.before)} → ${dots4(L.after)}（${api.S(f)}から教わった技能 ${L.n}/2）`, { factions: [f.id], important: true });
+};
 HOOKS.overseerOptions = (state, f) => [
   ...(state.overseer.coop === f.id ? [] : [{ key: 'coop', label: '協力を申し出る', desc: '監督役との関係が深まり、毎朝ほかの陣営の動向を教えてもらえる（裏があるかもしれない）' }]),
   { key: 'cleanup', label: '後始末を手伝う', desc: 'いちばん騒がしいエリアの騒乱度−1.5、警告が1つ減り、監督役との関係が深まる' },
@@ -1144,13 +1172,17 @@ export function ambushOdds(state, a, b) {
 }
 export const oddsLabel = (p) => `${p >= 0.7 ? '成功しやすい' : p >= 0.45 ? '五分五分' : p >= 0.2 ? '難しい' : '無謀'}（目安${Math.round(p * 100)}%）`;
 CHOICE_HOOKS.ambushOdds = (state, a, b) => oddsLabel(ambushOdds(state, a, b));
-CHOICE_HOOKS.afterEncounter = (state, mode) => {
-  if (['fight', 'ambush'].includes(mode) && state.battleMode === '都度指示する') queueDecision(state, { kind: 'tactics' });
+CHOICE_HOOKS.afterEncounter = (state, mode, api) => {
+  if (['fight', 'ambush'].includes(mode) && state.battleMode === '都度指示する') {
+    queueDecision(state, { kind: 'tactics' });
+    const f = playerOf(state); // 一度だけの案内（MASTER_TEXT_DRAFT H）：指揮で戦い方が増えた
+    if (f?.alive && tacOptions(f).length && !(state.hints ||= {}).cmdTac) { state.hints.cmdTac = true; api?.log(state, 'narr', `――${f.master.name}の指揮の力で、戦い方の選択肢が増えている。`, `使える戦い方：${tacOptions(f).map((k) => TACTICS[k].label).join('・')}`, { factions: [f.id] }); }
+  }
 };
 registerChoice('tactics', {
   build: (state) => {
     const f = playerOf(state); if (!f?.alive) return null;
-    return { title: '戦い方', text: 'どう戦う？（この戦いの間だけ有効）', options: Object.entries(TACTICS).filter(([k]) => k !== '令呪' || f.seals > 0).filter(([k]) => k !== '援護' || f.masterAlive).filter(([k]) => !TACTIC_FILTER.fn || TACTIC_FILTER.fn(state, f, k)).filter(([k]) => k !== '宝具' || canOrderNP(f)).map(([k, t]) => ({ key: k, label: t.label, desc: t.desc })) };
+    return { title: '戦い方', text: 'どう戦う？（この戦いの間だけ有効）', options: Object.entries(TACTICS).filter(([k]) => k !== '令呪' || f.seals > 0).filter(([k]) => k !== '援護' || f.masterAlive).filter(([k]) => !TACTIC_FILTER.fn || TACTIC_FILTER.fn(state, f, k)).filter(([k]) => k !== '宝具' || canOrderNP(f)).filter(([k]) => !TACTICS[k].cmd || tacOk(f, k)).map(([k, t]) => ({ key: k, label: t.label, desc: t.desc })) };
   },
   resolve: (state, d, key) => { state.playerTactic = { key, at: state.phaseIndex }; },
 });
@@ -1162,8 +1194,12 @@ export function tacticOf(state, f) {
   const t = state.playerTactic; return t && t.at === state.phaseIndex ? TACTICS[t.key] || TACTICS.標準 : TACTICS.標準;
 }
 /** 戦闘開始時：令呪で強化して挑む */
-export function tacticStart(state, f, used, api) {
+export function tacticStart(state, f, used, api, foe) {
   const t = tacticOf(state, f);
+  // 指揮の戦い方（陣形・癖・息・見せかけ）。NPC と、戦闘が「自動」の主人公は、使える時に自分で選ぶ
+  const me = f.id === state.playerId;
+  const pk = me && state.playerTactic?.at === state.phaseIndex ? state.playerTactic.key : null;
+  if (foe && f.masterAlive) tacBegin(state, f, foe, CMD_TACTICS.includes(pk) ? pk : null, !me || state.battleMode !== '都度指示する', api);
   if (t.seal && f.seals > 0) {
     f.seals--; const sb = SB.sealBoost(state, f); api.sealMana(state, f);
     api.log(state, 'narr', `${f.master.name}は令呪を掲げた。${sealSpeech(f.master, 'boost', api_S(f))}`, `${SB.sealNote(sb)} ／ 残り${f.seals}画`, { factions: [f.id] }); // 言い回しはマスターの性格で

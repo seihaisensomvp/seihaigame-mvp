@@ -343,7 +343,7 @@ main { padding-block: 12px 40px; padding-left: max(16px, env(safe-area-inset-lef
 .tag.aff { border-color: #e26fa6; color: #ffd1e6; }
 .qm { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; min-height: 0; margin: 0 2px; padding: 0; border-radius: 50%; border: 1px solid var(--muted); background: transparent; color: var(--muted); font-size: 10px; line-height: 1; vertical-align: 1px; cursor: help; }
 .qm:hover, .qm:focus-visible { border-color: var(--accent); color: var(--accent); }
-.gloss-pop { position: fixed; z-index: 60; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: #15131c; color: var(--text); box-shadow: 0 6px 24px rgba(0,0,0,.5); font-size: 13px; line-height: 1.6; }
+.gloss-pop { position: fixed; z-index: 200; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 8px; background: #15131c; color: var(--text); box-shadow: 0 6px 24px rgba(0,0,0,.5); font-size: 13px; line-height: 1.6; }
 .gloss-pop b { color: var(--accent); }
 .gloss-pop p { margin: 4px 0 0; }
 #queueInfo.pause { color: #4fd1c5; font-weight: 700; }
@@ -499,6 +499,17 @@ body.cm-open { overflow: hidden; }
 .cm-skill { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid #4a3f28; border-radius: 6px; }
 .cm-skill span { flex: 1; min-width: 0; }
 .cm-skill b { display: block; }
+.cm-points { margin-top: 14px; }
+.cm-ptgroup { margin: 12px 0 6px; padding-top: 8px; border-top: 1px solid #4a3f28; color: #e0b04a; font-weight: bold; }
+.charmake .qm { width: 22px; height: 22px; font-size: 13px; margin-left: 4px; }
+.cm-zone { margin: 10px 0; padding: 4px 10px 8px; border: 1px solid #4a3f28; border-radius: 8px; }
+.cm-zone > .cm-zone-title { margin: 6px 0 4px; color: #a99a76; font-size: 0.9em; }
+.cm-zone.fixed { background: rgba(255, 255, 255, 0.03); }
+.cm-ptlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.cm-pt { display: flex; align-items: center; gap: 4px; padding: 4px 6px; border: 1px solid #4a3f28; border-radius: 6px; }
+.cm-pt span { flex: 1; min-width: 0; font-size: 0.9em; }
+.cm-pt small { display: block; opacity: 0.85; }
+.cm-pt .cm-btn { min-width: 32px; padding: 2px 6px; }
 .cm-skill small { color: #a99a76; font-family: var(--ui); }
 .cm-rescue { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #e0b04a; border-radius: 6px; font-family: var(--ui); font-size: 13px; }
 .cm-final { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
