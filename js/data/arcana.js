@@ -32,8 +32,8 @@ export const ARCANA = [
   { no: 1, id: 'magician', name: '魔術師', key: '技・意志', target: 'npc',
     summary: '1つの陣営のマスターが、魔術協会から送り込まれた精鋭（魔術の練度+1・最大魔力+20・使い魔+1・協会の資料で2陣営の手がかり）',
     omen: '一人の魔術師が、組織の威信を背負ってこの街に来ていた。' },
-  { no: 2, id: 'priestess', name: '女教皇', key: '秘密・知恵', target: null, impl: 'flag',
-    summary: '小聖杯（聖杯の器）を宿したホムンクルスが街にいる',
+  { no: 2, id: 'priestess', name: '女教皇', key: '秘密・知恵', target: null,
+    summary: '小聖杯（聖杯の器）を宿したホムンクルスの少女が、どこかの陣営に連れられている。英霊が脱落するたびに弱っていく（救う道もある）', // 2026-12-14 作者OK（ARCANA_DRAFT 第5節）
     omen: '白い少女が、誰にも知られず聖杯の重みを抱えていた。' },
   { no: 3, id: 'empress', name: '女帝', key: '豊穣・母性', target: null,
     summary: '女性のマスターが多く選ばれる',
@@ -41,8 +41,8 @@ export const ARCANA = [
   { no: 4, id: 'emperor', name: '皇帝', key: '支配・秩序', target: 'npc',
     summary: '1つの陣営が土地の古い家（御三家）として、街を強く押さえている（霊地2つ・陣地・毎朝の噂・ほかの陣営から友好度−5）',
     omen: '街の古い家が、この儀式を自分のものだと信じて疑わなかった。' },
-  { no: 5, id: 'hierophant', name: '教皇', key: '教え・権威', target: null,
-    summary: '監督役の裏の顔が必ず「裏マスター」か「聖杯狙い」になる。主を失った英霊が出れば、すぐに拾って裏でマスターになる',
+  { no: 5, id: 'hierophant', name: '教皇', key: '教え・権威', target: null, excludes: ['hermit'], // 隠れた陣営が2つにならないように（2026-12-13 作者）
+    summary: '監督役が初めから、英霊を1騎隠し持つマスターとして参加している（裏の顔は「裏マスター」か「聖杯狙い」。必ず裏で動く）', // 2026-12-13 作者OK（前は「主を失った英霊が出れば、すぐに拾う」）
     omen: '中立を誓ったはずの者の手にも、赤い刻印が隠されていた。',
     omenMiss: '中立を誓ったはずの者は、赤い刻印を手にする機を、ついに得られなかった。' }, // 裏で契約できなかった周回
   { no: 6, id: 'lovers', name: '恋人', key: '絆・選択', target: 'player',
@@ -54,8 +54,8 @@ export const ARCANA = [
   { no: 8, id: 'strength', name: '力', key: '力・制御', target: 'area',
     summary: '霊脈が暴走する。前兆の後、1か所に大きな被害',
     omen: '地の底の霊脈が、抑えきれずに唸りを上げていた。' },
-  { no: 9, id: 'hermit', name: '隠者', key: '内省・孤独', target: null, group: 'addFaction', impl: 'flag',
-    summary: '身を隠した陣営が、もう1つ加わる',
+  { no: 9, id: 'hermit', name: '隠者', key: '内省・孤独', target: null, group: 'addFaction', excludes: ['hierophant'],
+    summary: '身を隠した陣営が、もう1つ加わる（偵察で見つかるか、表の陣営が残り3つになると姿を現す）', // 2026-12-13 作者OK（ARCANA_DRAFT 第1節）
     omen: '誰にも数えられていない英霊が、街の外れで息を潜めていた。' },
   { no: 10, id: 'wheel', name: '運命の輪', key: '転機・巡り', target: null,
     summary: '運命が大きく巡る。ほかのカードが2枚増える',
@@ -90,9 +90,9 @@ export const ARCANA = [
   { no: 20, id: 'judgement', name: '審判', key: '裁き・目覚め', target: null,
     summary: '聖杯みずからが裁定者（ルーラー）を呼ぶ。NPCの1騎がルーラーに入れ替わる（主人公がルーラーなら、その英霊が裁定者）',
     omen: '聖杯みずからが、裁定者を呼んでいた。' }, // 2026-12-02 作者の決定：もとの案（敗れた英霊の再臨・8騎目）から、枠の入れ替えに（ruler.js）
-  { no: 21, id: 'world', name: '世界', key: '完成・到達', target: null, group: 'addFaction', impl: 'flag',
-    summary: '遠い国から来た陣営が、途中から加わる',
-    omen: '海の向こうから、遅れてもう一つの陣営がやって来た。' },
+  { no: 21, id: 'world', name: '世界', key: '完成・到達', target: null,
+    summary: '聖杯の歪みが、本来は選ばれないはずのエクストラクラスの霊基を、1騎の英霊に与える', // 2026-12-14 作者（ARCANA_DRAFT 第6節。陣営は増えないので addFaction から外した）
+    omen: '席のひとつに、本来ありえない霊基が座っていた。' },
 ];
 
 /**
@@ -103,6 +103,7 @@ export const ARCANA_FX = {
   lovers: { romanceChance: 0.6 },                       // 同行者が恋愛関係になる確率（残りは運命「相棒」と同じ抽選）
   chariot: { hpMul: 1.2, powerMul: 1.1, frel: -15 },    // 霊基・強さ重み、ほかの全陣営との友好度
   strength: { dayMin: 2, dayMax: 4, slot: '夕', sHpFrac: 0.25, mHpFrac: 0.2, disturb: 5 }, // 霊脈の暴走：前日の朝に前兆、当日の夕方に暴走
+  hermit: { revealAlive: 3, findChance: 0.5, findPolicies: ['偵察', '気配探り', '痕跡調査'], omenDay: 2 }, // 隠者：表の陣営がこの数以下で姿を現す・同じ場所を探った時に見つける確率
   justice: { policyMul: { 暗躍: 2, 暗殺: 2, 狙撃: 1.5, 攻勢: 1.3, 交渉: 0.4, 温存: 0.6 } },
   hanged: { frel: 45, betrayMul: 0.3 },                 // 同盟の友好度（下限）、裏切りにくさ
   death: { chance: 0.45, mana: 30, disturb: 2, fromDay: 1 }, // 夜ごとの凶事の確率・得る魔力・騒乱度
@@ -141,4 +142,12 @@ export const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX
 export const ARCANA_TALK = {
   reveal: 'この聖杯戦争の運命を形づくっていたのは、{n}枚のカードだった。',
   card: '{roman}「{name}」――{omen}',
+};
+
+/** 9 隠者の文（ARCANA_DRAFT 1-2。2026-12-13 作者OK。③は作者の指示で「名簿」を外した） */
+export const HERMIT_TEXT = {
+  omen1: '夜明け前、霊地のひとつで魔力の流れが途切れていた。誰の陣地でもない場所だった。',
+  omen2: '数えた英霊の気配が、ひとつ多い。どの陣営にも当てはまらない影が、街の外れに沈んでいる。',
+  foundByPlayer: '{loc}の奥に、誰もいないはずの結界があった。中で、見たことのない{cls}がこちらを見ていた。',
+  revealed: '{loc}から、今まで誰も数えていなかった{cls}が姿を現した。この戦いには、初めからもう一つ席があった。',
 };

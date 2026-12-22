@@ -7,6 +7,7 @@
 //   数値は RULER、文章は RULER_TEXT（このファイルの下）。
 // =============================================================
 import { RNG } from './rng.js';
+import { effLuk } from './skillFx.js';
 import { drawArcana } from './arcana.js';
 
 export const isRuler = (f) => f?.servant?.class === 'ルーラー';
@@ -112,7 +113,7 @@ export function trueNameSight(state, obs, tgt, rec) {
   rec.sightTried = true;
   const hidden = !!(tgt.servant.npEffect?.情報遮断 || (tgt.servant.mask && Object.keys(tgt.servant.mask).length));
   if (!hidden) return true;
-  return state.rng.chance(Math.min(1, RULER.concealBase + (obs.servant.stats.luk || 0) * RULER.concealPerLuck));
+  return state.rng.chance(Math.min(1, RULER.concealBase + effLuk(obs.servant, obs.servant.stats) * RULER.concealPerLuck));
 }
 
 // ---------- 裁定 ----------
@@ -198,7 +199,7 @@ export function rulerPhase(state, api) {
   // 1日に一度
   if (state.phaseIndex % PPD !== 0) return;
   const o = state.overseer;
-  if (o && !o.dead && o.pattern !== '中立' && !o.exposedByRuler && state.rng.chance(RULER.detectCorrupt)) {
+  if (o && !o.dead && o.pattern !== '中立' && o.active !== false && !o.exposedByRuler && state.rng.chance(RULER.detectCorrupt)) {
     o.exposedByRuler = true; o.forceReveal = true;
     api.log(state, 'overseer', TX.corrupt.replace('{R}', S(R)).replace('{O}', o.name), `裁定：監督役の不正（${o.pattern}）を暴いた。監督役はもう暗躍できない`, { factions: [R.id], important: R.id === state.playerId });
     const h = state.factions.find((f) => f.id === o.hiddenFid); if (h) violOf(state, h.id).不正++;

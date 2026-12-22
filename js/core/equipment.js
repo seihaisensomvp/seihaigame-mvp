@@ -101,16 +101,15 @@ export function initGear(state, api) {
   const me = playerOf(state);
   state._api = api;
   if (me?.masterAlive) for (const u of [...equippedIds(me), ...me.gear.bag]) GUIDE.itemHint(state, me, me.items[u].id, api);
-  if (me?.masterAlive) api.log(state, 'status', `【持ち物】${me.master.name}：${[...equippedIds(me), ...me.gear.bag].map((u) => itemLabel(me.items[u].id)).join('、') || 'なし'}`, '装備は情報タブの「陣営」で確認できる。決断「装備を整える」「道具を使う」で入れ替え・使用', { factions: [me.id] });
+  if (me?.masterAlive) api.log(state, 'status', `【持ち物】${me.master.name}：${[...equippedIds(me), ...me.gear.bag].map((u) => itemLabel(me.items[u].id)).join('、') || 'なし'}`, '装備は情報タブの「陣営」で確認できる。決断「支度を整える」の【装備】【道具】で入れ替え・使用', { factions: [me.id] });
 }
 
 // ---------- 作り手の判定 ----------
 export const isCasterLike = (f) => f.servant.class === 'キャスター' || hasSkill(f.servant, '道具作成');
 export const isSmith = (f) => hasSkill(f.servant, '鍛冶') || hasSkill(f.servant, '武具作成') || (f.servant.originTags || []).some((t) => /刀工|鍛冶/.test(t)) || (hasSkill(f.servant, '道具作成') && f.servant.class !== 'キャスター');
-const canMasterCraft = (f) => MY.craftPlus(f.master) > 0 || (isMagus(f.master) && f.master.prof.magic >= 3) || (f.master.sheet?.perks?.工作 || 0) >= 3;
 function recipesFor(f, who) {
   const tags = [];
-  if (who === 'master') { if (isMagus(f.master) && f.master.prof.magic >= 3) tags.push('magus'); if ((f.master.sheet?.perks?.工作 || 0) >= 3) tags.push('crafter'); }
+  if (who === 'master') { if (isMagus(f.master) && f.master.prof.magic >= 3) tags.push('magus'); if ((f.master.sheet?.perks?.工作 || 0) >= 3) tags.push('crafter'); if (MY.craftPlus(f.master) > 0) tags.push('alchemy'); }
   if (who === 'servant') { if (isCasterLike(f)) tags.push('caster'); }
   if (who === 'smith') { if (isSmith(f)) tags.push('smith'); }
   return RECIPES.filter((r) => r.by.some((b) => tags.includes(b)));
@@ -143,7 +142,7 @@ registerDecision({ key: '装備を整える', cat: '装備', desc: '道具袋の
     }
     applyGear(f);
     api.log(s, 'decision-done', `${f.master.name}は${it.name}を${act === 'off' ? '外した' : '身につけた'}。`, it.desc, { factions: [f.id] });
-  } }, '仕事を休む');
+  } }, '拠点を移す');
 function equipOptions(f) {
   const out = [];
   for (const uid of f.gear?.bag || []) { const it = itemOf(f, uid); if (it && it.slot !== '道具') out.push({ key: `on:${uid}`, label: `${itemLabel(f.items[uid].id)}を装備`, desc: `${it.slot}：${it.desc}` }); }
@@ -180,7 +179,7 @@ registerDecision({ key: '同行者に装備を渡す', cat: '装備', desc: '武
     cg[it.slot] = uid;
     applyGear(f);
     api.emit(s, EQ_TALK.giveComp, {}, { Am: f.master.name, C: c.name, item: it.name }, 'decision-done', `同行者の${it.slot}：${itemLabel(f.items[uid].id)}（${compGearNote(f.items[uid].id)}）`, { factions: [f.id] });
-  } }, '仕事を休む');
+  } }, '拠点を移す');
 registerDecision({ key: '同行者から装備を受け取る', cat: '装備', desc: '同行者に持たせた品を返してもらう（時間を使わない）。空いている枠があれば、そのまま身につける',
   cond: (s, f) => { const h = compHandoff(f); if (!h.ok) return h.hidden ? h : compGearIds(f).length ? h : { ok: false, hidden: true }; return compGearIds(f).length ? { ok: true } : { ok: false, reason: '同行者は何も預かっていない' }; },
   choose: (s, f) => compGearIds(f).map((u) => ({ key: u, label: `${itemLabel(f.items[u].id)}を受け取る`, desc: `${itemOf(f, u).slot}：${itemOf(f, u).desc}` })),
@@ -193,7 +192,7 @@ registerDecision({ key: '同行者から装備を受け取る', cat: '装備', d
     else g.bag.push(uid);
     applyGear(f);
     api.emit(s, EQ_TALK.takeComp, {}, { Am: f.master.name, C: f.companion.data.name, item: it.name }, 'decision-done', `${itemLabel(f.items[uid].id)}を受け取った（${equippedIds(f).includes(uid) ? '装備した' : '道具袋へ'}）`, { factions: [f.id] });
-  } }, '仕事を休む');
+  } }, '拠点を移す');
 
 registerDecision({ key: '道具を使う', cat: '装備', desc: '道具袋の消耗品を使う（魔力の補充・傷の手当て・発煙弾など。時間を使わない）',
   cond: (s, f) => (!f.masterAlive ? { ok: false, hidden: true } : useOptions(f).length ? { ok: true } : { ok: false, reason: '使える道具がない' }),
@@ -208,12 +207,12 @@ registerDecision({ key: '道具を使う', cat: '装備', desc: '道具袋の消
     if (u.smoke) { f.smokeReady = nextSlot(s) + PPD; got.push('次の戦い（1日以内）で退きやすい'); }
     f.gear.bag = f.gear.bag.filter((x) => x !== uid); delete f.items[uid];
     api.emit(s, EQ_TALK.use, {}, { Am: f.master.name, item: it.name }, 'decision-done', got.join('・'), { factions: [f.id] });
-  } }, '仕事を休む');
+  } }, '拠点を移す');
 const useOptions = (f) => (f.gear?.bag || []).filter((u) => itemOf(f, u)?.fx?.use).map((u) => ({ key: u, label: `${itemLabel(f.items[u].id)}を使う`, desc: itemOf(f, u).desc }));
 
 registerDecision({ key: '礼装を作る', cat: '作成', desc: 'マスターが礼装や道具を作る（魔力を使う）。マスターの行動なので、別行動中なら英霊はその間も動ける',
   cond: (s, f) => {
-    if (!f.masterAlive || !canMasterCraft(f)) return { ok: false, hidden: true };
+    if (!f.masterAlive || !recipesFor(f, 'master').length) return { ok: false, hidden: true };
     return recipesFor(f, 'master').some((r) => f.mana >= r.mana) ? { ok: true } : { ok: false, reason: '魔力が足りない' };
   },
   choose: (s, f) => recipesFor(f, 'master').filter((r) => f.mana >= r.mana).map((r) => ({ key: r.id, label: `${itemLabel(r.id)}（${r.note}）`, desc: `魔力${r.mana}：${ITEMS[r.id].desc}` })),

@@ -52,7 +52,7 @@ export const INFIL = {
   recallRel: -20,       // 令呪などで途中で呼び戻した時の、潜入先との友好度
   // 潜入中（英霊は潜入先にいる）は選べない決断：英霊が要るもの
   servantCats: ['クラス', '宝具'],
-  servantKeys: ['サーヴァントと修行する', '狙撃する', '暗殺を試みる', '魂喰い', '決戦を申し込む', '陣地を作成する', '英霊に師事する', '英霊に道具を作らせる', '武器を鍛えてもらう', 'カメオを作らせる', '英霊と語らう', '物販をする', '議事録を検閲・配布する', '監督役を暗殺する', '別行動する', '合流する', '正体を隠す', '同盟相手を裏切る'],
+  servantKeys: ['サーヴァントと修行する', '狙撃する', '宝具で狙撃する', '暗殺を試みる', '魂喰い', '決戦を申し込む', '陣地を作成する', '英霊に師事する', '英霊に道具を作らせる', '武器を鍛えてもらう', 'カメオを作らせる', '英霊と語らう', '物販をする', '議事録を検閲・配布する', '監督役を暗殺する', '別行動する', '合流する', '正体を隠す', '同盟相手を裏切る'],
 };
 /** 潜入中か（英霊は潜入先の陣営と一緒にいる） */
 export const isInfiltrating = (f) => !!f?.infil;
@@ -91,7 +91,7 @@ export function turncoatDefect(state, api, recontract) {
     recontract(state, L, f, 0, 1);
     // 見限られた主は、英霊を失ったマスターとして残る
     const old = byId(state, oldId);
-    if (old) { old.merged = null; old.alive = false; old.loneSince = state.phaseIndex; if (!old.tags.includes('脱落マスター')) old.tags.push('脱落マスター'); }
+    if (old) { old.merged = null; old.alive = false; old.loneSince = state.phaseIndex; old.lostServant = true; if (!old.tags.includes('脱落マスター')) old.tags.push('脱落マスター'); }
   }
 }
 

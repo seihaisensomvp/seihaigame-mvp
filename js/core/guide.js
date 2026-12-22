@@ -6,7 +6,7 @@
 //   ・指南タブ用の状況分析（戦力比・奇襲・撤退・魔力の持ち・眠気）
 // =============================================================
 import { ITEMS } from '../data/equipment.js';
-import { playerOf, visibleEnemies, decisionStatus } from './decisions.js';
+import { playerOf, visibleEnemies, decisionStatus, DEC_GROUP, memberStatus } from './decisions.js';
 import { inferToneTags } from './dialogue.js';
 import { ambushOdds, willVs, tracked } from './drama.js';
 import { LEYLINE, ACTIVITY, MANA2, REPAIR } from '../data/rules.js';
@@ -15,7 +15,7 @@ const manaPerfOf = (f) => MANA2.perf.find((p) => (f.svManaMax ? f.svMana / f.svM
 
 const S = (f) => `{{S:${f.id}}}`;
 const pct = (p) => `${Math.round(p * 100)}%`;
-const wari = (p) => `${Math.round(p * 10)}割`;
+export const wari = (p) => `${Math.round(p * 10)}割`;
 
 // ---------- 一度だけのヒント ----------
 export function hintOnce(state, key, text, api) {
@@ -26,12 +26,12 @@ export function hintOnce(state, key, text, api) {
   api.log(state, 'tutorial', `【ヒント】${text}`, '', { factions: [me.id] });
 }
 const ITEM_HINT = {
-  武器: '武器はマスターの攻撃を上げる。霊体特効の武器なら、英霊にも傷が届く。決断「装備を整える」で付け替えられる。',
+  武器: '武器はマスターの攻撃を上げる。霊体特効の武器なら、英霊にも傷が届く。決断「支度を整える」の【装備】で付け替えられる。',
   防具: '防具はマスターが受けるダメージを減らし、英霊に狙われた時の生存率を上げる。',
   礼装: '礼装は身につけている間ずっと効く（魔力・情報・隠密など）。2つまで装備できる。',
-  魔力: '魔力の宝石は決断「道具を使う」で魔力を補充できる。宝具の前や、魔力が尽きそうな時に。時間は使わない。',
-  回復: '回復の道具は決断「道具を使う」で傷を癒せる。マスターの生命が半分を切ったら使おう。',
-  撤退: '発煙弾は決断「道具を使う」で、次の戦いで退きやすくなる。格上と鉢合わせしそうな時に。',
+  魔力: '魔力の宝石は決断「支度を整える」の【道具】で魔力を補充できる。宝具の前や、魔力が尽きそうな時に。時間は使わない。',
+  回復: '回復の道具は決断「支度を整える」の【道具】で傷を癒せる。マスターの生命が半分を切ったら使おう。',
+  撤退: '発煙弾は決断「支度を整える」の【道具】で、次の戦いで退きやすくなる。格上と鉢合わせしそうな時に。',
 };
 export function itemHint(state, f, id, api) {
   if (f.id !== state.playerId) return;
@@ -72,41 +72,46 @@ export function slotAdvice(state, api) {
   const area = state.map.byId[f.location];
   const foes = visibleEnemies(state, f);
   const near = foes.filter((o) => o.location === f.location || area.neighbors.includes(o.location) || tracked(state, f.id, o.id));
-  const out = []; // [key, 台詞, 話し手('sv'|'comp')]
-  if (fatigueOf(f) >= ACTIVITY.penalty[1].at - 5) out.push(['sleep', `眠気が${Math.round(f.fatigue)}だ。この先は奇襲を受けやすくなる。決断「眠る」で休め`, 'sv']);
-  if (f.mHp / f.mMaxHp < 0.5) out.push(['hp', `傷が深い（生命${f.mHp}/${f.mMaxHp}）。回復の道具があれば使え。無ければしばらく前に出るな`, 'sv']);
+  const out = []; // [key, 台詞, 話し手('sv'|'comp'), 進行の帯の数値]
+  if (fatigueOf(f) >= ACTIVITY.penalty[1].at - 5) out.push(['sleep', '眠気が限界に近い。眠っている所を襲われれば、ひとたまりもない。休め', 'sv', `眠気 ${Math.round(f.fatigue)} ｜ 奇襲を受けやすい ｜ 決断「眠る」で休める`]);
+  if (f.mHp / f.mMaxHp < 0.5) out.push(['hp', '傷が深い。しばらく前に出るな', 'sv', `生命 ${f.mHp}/${f.mMaxHp} ｜ 回復の道具があれば使える`]);
   const days = manaDays(f);
-  if (days < 1.5) out.push(['mana', `この調子だと、魔力は${days < 0.5 ? '半日' : '一日'}ほどしか持たない。方針を「温存」にするか、霊地を押さえろ`, 'sv']);
+  if (days < 1.5) { const left = days < 0.5 ? '半日' : '一日'; out.push(['mana', `魔力が細っている。このままでは${left}と持たない`, 'sv', `魔力の残り 約${left} ｜ 方針「温存」か霊地の確保で回復`]); }
   for (const o of near.slice(0, 1)) {
     const w = winOdds(f, o); const am = ambushOdds(state, f, o); const rt = retreatOdds(f) * (f.repair ? REPAIR.caughtFlee : 1); // 修復中は逃げにくい
-    if (w >= 0.55) out.push(['fight', `${S(o)}が近くにいる。まともにぶつかって勝てる見込みは${wari(w)}。${am >= 0.5 ? `奇襲なら成功の見込み${pct(am)}だ` : '挑むなら今だ'}`, 'sv']);
-    else out.push(['avoid', `${S(o)}が近い。正面から勝てる見込みは${wari(w)}しかない。出会っても退けば、逃げ切れる見込みは${pct(rt)}。今は避けろ`, 'sv']);
+    if (w >= 0.55) out.push(['fight', `${S(o)}が近くにいる。${am >= 0.5 ? '不意を突く' : '挑む'}なら今だ`, 'sv', `勝てる見込み ${wari(w)}${am >= 0.5 ? ` ｜ 奇襲の成功 ${pct(am)}` : ''}`]);
+    else out.push(['avoid', `${S(o)}が近い。正面からでは分が悪い。今は避けろ`, 'sv', `勝てる見込み ${wari(w)} ｜ 退けば逃げ切れる見込み ${pct(rt)}`]);
   }
   const unknown = foes.filter((o) => !state.intel[f.id]?.[o.id]?.revealed).length;
-  if (!near.length && unknown >= 2) out.push(['scout', `正体の分からない敵がまだ${unknown}騎いる。方針「偵察」か使い魔で探るのが先決だと思う`, 'comp']);
+  if (!near.length && unknown >= 2) out.push(['scout', `正体の分からない敵が、まだ${unknown}騎いる。先に探りを入れたほうがいいと思う`, 'comp', `正体不明 ${unknown}騎 ｜ 方針「偵察」か使い魔で探れる`]);
   const ley = [area, ...area.neighbors.map((id) => state.map.byId[id])].find((a) => LEYLINE[a.leyline].grade > 0 && !a.owner);
-  if (ley && days < 3) out.push(['ley', `${ley.name}の霊脈が空いている。押さえれば魔力の回復が上がる（方針「霊地確保」）`, 'comp']);
+  if (ley && days < 3) out.push(['ley', `${ley.name}の霊脈が空いてる。押さえておけば、魔力の心配が減るよ`, 'comp', `${ley.name}の霊脈：空き ｜ 方針「霊地確保」で魔力の回復が上がる`]);
   if (!out.length) return;
   const last = state.lastAdvice || {};
   const pick = out.find(([k]) => last.key !== k || state.phaseIndex - (last.at ?? -99) >= 4);
   if (!pick) return;
   state.lastAdvice = { key: pick[0], at: state.phaseIndex };
   const comp = f.companion && f.companion.injured <= 0 && pick[2] === 'comp' ? f.companion.data : null;
-  if (comp) { api.log(state, 'speech', `${comp.name}：「${pick[1]}」`, '同行者の助言', { factions: [f.id], chat: true }); return; }
-  const call = CALL[inferToneTags(f.servant).find((t) => CALL[t])] || '';
-  api.log(state, 'speech', `${S(f)}：「${call}${pick[1]}」`, '英霊の助言', { factions: [f.id], chat: true });
+  if (comp) api.log(state, 'speech', `${comp.name}：「${pick[1]}」`, '同行者の助言', { factions: [f.id], chat: true });
+  else {
+    const call = CALL[inferToneTags(f.servant).find((t) => CALL[t])] || '';
+    api.log(state, 'speech', `${S(f)}：「${call}${pick[1]}」`, '英霊の助言', { factions: [f.id], chat: true });
+  }
+  if (pick[3]) api.log(state, 'status', pick[3], '助言の数値（進行）', { factions: [f.id], chat: true }); // 台詞から数値を外し、進行の帯に（語り部 段階1b・作者 OK 12-15）
 }
 
 // ---------- おすすめの決断 ----------
 export function recommendDecisions(state) {
   const f = playerOf(state); if (!f?.masterAlive) return {};
   const av = new Set(decisionStatus(state).filter((d) => d.available).map((d) => d.key));
+  for (const k of Object.keys(DEC_GROUP)) if (memberStatus(state, f, k).ok) av.add(k); // まとめた決断の中のもの（支度を整える・拠点を固める）
   const rec = {};
   const add = (k, why) => { if (av.has(k) && !rec[k]) rec[k] = why; };
   const area = state.map.byId[f.location];
   const foes = visibleEnemies(state, f);
   const near = foes.filter((o) => o.location === f.location || area.neighbors.includes(o.location));
   const bag = (f.gear?.bag || []).map((u) => ITEMS[f.items[u]?.id]).filter(Boolean);
+  if (f.alive && f.sHp / f.sMaxHp < 0.5 && !near.length) add('霊基の修復に専念する', `霊基が半分を切った（${Math.round(f.sHp)}/${f.sMaxHp}）：敵が近くにいない今のうちに`);
   if (fatigueOf(f) >= 55) add('眠る', `眠気${Math.round(f.fatigue)}：寝不足になる前に`);
   if (f.mana / f.manaMax < 0.4 && bag.some((it) => it.fx.use?.mana)) add('道具を使う', '魔力が4割を切った：宝石で補充');
   if (f.mHp / f.mMaxHp < 0.5 && bag.some((it) => it.fx.use?.heal)) add('道具を使う', '生命が半分を切った：回復の道具を');

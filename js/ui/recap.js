@@ -21,7 +21,7 @@ export function showSynopsis(state) {
   const ch = (state.chapters || []).slice(-3);
   const n = state.factions.filter((f) => f.alive && !f.hidden).length;
   const area = state.map.byId[me.location]?.name || '';
-  const parts = ch.map((c) => `<section class="rc-ch"><h3>第${c.day}章「${esc(c.title)}」</h3><ul>${c.points.map((p) => `<li>${namesNow(state, p)}</li>`).join('')}</ul></section>`).join('');
+  const parts = ch.map((c) => `<section class="rc-ch"><h3>第${c.day}章「${esc(c.title)}」</h3><ul>${c.points.map((p) => `<li>${namesNow(state, p, c.who)}</li>`).join('')}</ul></section>`).join('');
   const now = state.over ? '聖杯戦争は、すでに終わっている。'
     : `第${state.turn}日・${SLOT[state.slotIdx || 0]}。${esc(me.master.name)}は${esc(area)}にいる。${me.alive ? `傍らには${namesNow(state, S(me))}。` : '英霊は、もういない。'}残る英霊は${n}騎。`;
   const html = `${ch.length ? `${(state.chapters || []).length > 3 ? '<p class="rc-more">……</p>' : ''}${parts}` : '<p>聖杯戦争は、まだ始まったばかりだ。</p>'}<p class="rc-now">${now}</p>`;
@@ -49,18 +49,18 @@ export function showEndRecap(state) {
   const firstLine = state.log.find((e) => e.kind === 'firstline');
   const memory = said.filter((e) => /英霊の回想/.test(e.detail || '')).pop();
   const last = said[said.length - 1];
-  const quotes = [firstLine, memory, last].filter((e, i, a) => e && a.indexOf(e) === i).map((e) => `<li>${namesNow(state, e.text)}</li>`).join('');
+  const quotes = [firstLine, memory, last].filter((e, i, a) => e && a.indexOf(e) === i).map((e) => `<li>${namesNow(state, e.text, Object.fromEntries(Object.entries(e.svid || {}).map(([k, sv]) => [k, { sv, st: e.stg?.[k]?.[state.playerId] }])))}</li>`).join('');
   // 何もなかった章が続いたら1行にまとめる
   const rows = [];
   for (const c of ch) {
     const p = pick(c.points); const calm = /大きな出来事のない/.test(p);
     const prev = rows[rows.length - 1];
     if (calm && prev?.calm) { prev.to = c.day; continue; }
-    rows.push({ from: c.day, to: c.day, title: c.title, p, calm });
+    rows.push({ from: c.day, to: c.day, title: c.title, p, calm, who: c.who });
   }
   const chapters = rows.map((r) => (r.calm && r.to > r.from
     ? `<li><b>第${r.from}〜${r.to}章</b>：静かな日々が続いた</li>`
-    : `<li><b>第${r.from}章「${esc(r.title)}」</b>：${namesNow(state, r.p)}</li>`)).join('');
+    : `<li><b>第${r.from}章「${esc(r.title)}」</b>：${namesNow(state, r.p, r.who)}</li>`)).join('');
   const html = `
     <p class="rc-result ${win ? 'win' : ''}">${result}</p>
     <dl class="rc-stats"><dt>戦った日数</dt><dd>${state.turn}日（${ch.length}章）</dd><dt>看破した真名</dt><dd>${revealed}騎</dd><dt>撃破</dt><dd>${me.record?.kills || 0}騎</dd><dt>主従の絆</dt><dd>${bondLine}</dd><dt>令呪</dt><dd>残り${me.seals}画</dd></dl>

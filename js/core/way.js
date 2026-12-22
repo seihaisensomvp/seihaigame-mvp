@@ -17,6 +17,7 @@ import { HOOKS as DEC_HOOKS } from './decisions.js';
 import { labelFor } from './intel.js';
 import { inferToneTags, freshLine, render, secondOf } from './dialogue.js';
 import { bondTier } from './bond.js';
+import { saidLately } from './scenes.js';
 
 const fill = (t, v) => String(t).replace(/\{(\w+)\}/g, (m, k) => (v[k] ?? m));
 const clamp = (v) => Math.max(-W.tendMax, Math.min(W.tendMax, v));
@@ -159,13 +160,15 @@ function react(state, f, key, A, fit, api) {
   const mood = reactMood(f.servant, axis);
   const sit = `反応・${axis}・${mood}`;
   const line = reactLine(state, f, sit);
-  if (line) api.log(state, 'speech', `{{S:${f.id}}}：${line}`, '台詞ソース: 汎用(反応)', { factions: [f.id], react: `${axis}・${mood}` });
-  else api.say(state, f, sit, {}, {}, { react: `${axis}・${mood}` }); // 固有の台詞・言葉を話さない英霊（仕草）は、ふつうの台詞の仕組みで
+  const again = !!line && saidLately(state, `react:${line}`); // 言い尽くして同じ台詞に戻った時は、黙っている（受け止め方の行も、流儀に触れる時だけ残す）
+  if (line && !again) api.log(state, 'speech', `{{S:${f.id}}}：${line}`, '台詞ソース: 汎用(反応)', { factions: [f.id], react: `${axis}・${mood}` });
+  else if (!line) api.say(state, f, sit, {}, {}, { react: `${axis}・${mood}` }); // 固有の台詞・言葉を話さない英霊（仕草）は、ふつうの台詞の仕組みで
   // 流儀に沿う・背く時は、2回に1回「流儀」の言葉を入れた文に（流儀だと分かるように。2026-12-04 ユーザーの決定）
   let list = fit > 0 ? REACT_REPLY.keep : fit < 0 ? REACT_REPLY.break : REACT_REPLY.none[mood];
   if (fit) { w.fitN = (w.fitN || 0) + 1; if (w.fitN % 2 === 1) list = [fit > 0 ? REACT_REPLY.keepWay : REACT_REPLY.breakWay]; }
   const short = WAYS[wayOf(f.master)]?.short.replace(/（[^）]*）/g, '') || '';
-  if (list?.length) api.log(state, 'narr', fill(state.rng.pick(list), { Am: f.master.name, short }), fit ? `流儀「${wayOf(f.master)}」に${fit > 0 ? '沿う' : '背く'}` : '', { factions: [f.id] });
+  const reply = list?.length ? fill(state.rng.pick(list), { Am: f.master.name, short }) : null;
+  if (reply && !(again && !fit) && !saidLately(state, `reply:${reply}`)) api.log(state, 'narr', reply, fit ? `流儀「${wayOf(f.master)}」に${fit > 0 ? '沿う' : '背く'}` : '', { factions: [f.id] });
 }
 
 // ---------- 傾向で増える選択肢 ----------
@@ -202,7 +205,7 @@ function resolveTend(state, d, key, api) {
   switch (k) {
     case 'press':
       me.wayPress = state.phaseIndex + W.press.phases;
-      api.log(state, 'narr', fill(WAY_TEXT.press, V), `この戦いは攻撃×${W.press.mul}`, fx);
+      api.log(state, 'narr', fill(state.phase === 'night' ? WAY_TEXT.press : WAY_TEXT.press.replace('夜気', 'あたりの空気'), V), `この戦いは攻撃×${W.press.mul}`, fx);
       return `fight:${tid}`;
     case 'slip':
       me.waySlip = state.phaseIndex;

@@ -5,6 +5,7 @@
 //   振り直しは全体で3回まで（運がB以上なら+1）。どこにもAが無ければ1つだけAにできる（救済）。
 // =============================================================
 import { RNG, randomSeedString } from './rng.js';
+import { WISH_GROUPS } from '../data/wishGroups.js';
 import { PARAMS, EXTRA_ROLES, ROLE_BONUS_CAP, FATES, BIG5, ARCHETYPES, DESIRES, FEARS, PERKS, RAW_SKILLS } from '../data/masterSheet.js';
 import { ELEMENTS, ELEMENT_ROLL, MAGECRAFT_FX, ORIGINS, ABILITIES } from '../data/mystic.js';
 import { SEALED, BACKSTORY } from '../data/fate.js';
@@ -39,11 +40,15 @@ export const MAGECRAFT = {
   魔術使い: ['強化魔術', '魔術使い（銃器・爆薬併用）', '使い魔の術', '呪符術'],
   非魔術師: ['なし'],
 };
-export const NAMES = {
-  sei: ['桐生', '御影', '神楽坂', '朝霧', '真壁', '久世', '有栖川', '白石', '早瀬', '綾瀬', '鷹宮', '水城', '黒川', '藤堂', '柊木', '九条', '天城', '日向'],
-  男: ['蒼真', '迅', '湊', '玲', '律', '隼人', '恭介', '仁', '透', '慧', '颯'],
-  女: ['紗夜', '澪', '詩織', '千尋', '朱音', '凛', '雫', '葵', '琴音', '遥', '真白'],
-  その他: ['ユウ', 'ミナト', 'アオイ', 'ヒカル', 'レイ', 'カナタ'],
+export const NAMES = { // 名前の表（作者 12-21：同じ姓が重なりやすかったので広げた）
+  sei: ['桐生', '御影', '神楽坂', '朝霧', '真壁', '久世', '有栖川', '白石', '早瀬', '綾瀬', '鷹宮', '水城', '黒川', '藤堂', '柊木', '九条', '天城', '日向',
+    '雨宮', '一ノ瀬', '如月', '東雲', '氷室', '月岡', '小鳥遊', '宗像', '結城', '榊', '鳴海', '皆川', '若宮', '水無瀬', '高峰', '佐伯', '宮代', '篠原', '葛城', '七瀬',
+    '千堂', '伊吹', '真田', '鏑木', '望月', '三条', '秋月', '橘', '芹沢', '北条', '楠', '鈴鹿', '瀬名', '五十嵐', '南雲', '相楽', '倉橋', '桜庭', '不破', '蓮見', '神崎', '御剣'],
+  男: ['蒼真', '迅', '湊', '玲', '律', '隼人', '恭介', '仁', '透', '慧', '颯',
+    '悠真', '蓮', '陸', '大和', '誠', '樹', '朔', '奏太', '拓海', '航', '晴臣', '征士郎', '尚', '宗一郎', '碧', '譲', '昴', '鷹臣', '和真'],
+  女: ['紗夜', '澪', '詩織', '千尋', '朱音', '凛', '雫', '葵', '琴音', '遥', '真白',
+    '結衣', '美月', '沙織', '楓', '菫', '小夜子', '千景', '環', '玲奈', 'すず', '椿', '茜', '花音', '唯', '灯', '美琴', '綾乃', '紬', '咲良'],
+  その他: ['ユウ', 'ミナト', 'アオイ', 'ヒカル', 'レイ', 'カナタ', 'ナギ', 'ソラ', 'ハル', 'ミコト', 'チアキ', 'ユキ'],
 };
 export const FIRST_PERSON = { 男: ['俺', '僕', '私'], 女: ['私', 'わたし', 'あたし'], その他: ['私', '僕', '自分'] };
 const ALIGN_LAW = ['秩序', '中立', '混沌']; const ALIGN_GOOD = ['善', '中庸', '悪'];
@@ -269,6 +274,13 @@ export function rescueA(cs, target) {
   D.rescued = target; note(cs, `救済：${target.replace('skill:', 'スキル')}をAに`);
 }
 
+/** 隠れた願い（かけら③「表と違う本音」に使う。画面には見せない）：シードから決めるので、同じキャラなら毎回同じ。ほかの賽の目は動かさない（12-22） */
+function hiddenDesire(cs) {
+  const own = Object.values(WISH_GROUPS).find((g) => g.desires.includes(cs.d.desires[0]));
+  const groups = Object.values(WISH_GROUPS).filter((g) => g !== own); const r = new RNG(`hidden::${cs.seed}`);
+  return r.pick(r.pick(groups).desires.filter((x) => x.length >= 2));
+}
+
 // ---------- 仕上げ：設定テキスト（[マスター]）に書き出す ----------
 export function toMasterText(cs) {
   ensureRoleDetails(cs);
@@ -288,13 +300,13 @@ export function toMasterText(cs) {
     D.magicBase ? `魔術基盤: ${D.magicBase}` : null, `魔術系統: ${D.magecraft}`, D.element ? `魔術属性: ${elementLabel(D)}` : null, D.traits?.length ? `魔術特性: ${D.traits.join(', ')}` : null, D.crest ? `魔術刻印: ${D.crest}` : null, D.familyMagic ? `家系の魔術: ${D.familyMagic.base}／${D.familyMagic.system}` : null, D.soulOrigin ? `起源: ${D.soulOrigin}` : null, D.ability ? `異能: ${D.ability}` : null, D.sealed ? '封印指定: はい' : null, D.race && D.race !== '人間' ? `種族: ${D.race}` : null, D.realAge ? `稼働年数: ${D.realAge}` : null, Object.keys(D.roleDetail || {}).length ? `追加ロールの詳細: ${Object.entries(D.roleDetail).map(([k, v]) => `${k}=${v}`).join(', ')}` : null, D.weapon ? `得物: ${ITEMS[D.weapon]?.name || D.weapon}` : null, `魔術回路: 質${D.quality} 量${D.quantity}`,
     `能力: ${Object.entries(effParams(D)).map(([k, v]) => `${k}${R(v)}`).join(' ')}`,
     `役割: ${D.role}`, `追加ロール: ${D.extraRoles.join(', ')}`, `運命: ${D.fate}${D.fateDetail?.length ? `（${D.fateDetail.join('・')}）` : ''}`,
-    `ビッグファイブ: ${big}`, `類型: ${D.archetypes.join(', ')}`, `求めるもの: ${D.desires.join(', ')}`, `恐怖症: ${D.fears.join(', ')}`,
+    `ビッグファイブ: ${big}`, `類型: ${D.archetypes.join(', ')}`, `求めるもの: ${D.desires.join(', ')}`, `恐怖症: ${D.fears.join(', ')}`, `本当の願い: ${hiddenDesire(cs)}`,
     `パーク: ${Object.entries(perks).map(([k, v]) => `${k}:${R(v)}`).join(', ')}`,
     `特技: ${D.skills.map((s) => `${skillName(s)}:${R(s.rank)}`).join(', ')}`, // 技能の元（core/skills.js）
     D.skillPts ? `技能ポイント: ${Object.entries(D.skillPts).filter(([, v]) => v > 0).map(([k, v]) => `${k}+${v}`).join(', ') || 'なし'}` : null, // 技能に割り振ったポイント（無ければ自動）
     art ? `戦闘術: ${artLabel(art)}` : null,
     `武術の素養: ${ART_APT.names[aptFromParams(effParams(D), hash, art)]}`, // 隠れた武術の才（DESIGN.md 86節）
-    D.wish ? `願い: ${D.wish}` : null, `一人称: ${D.firstPerson || '私'}`, '令呪: 3',
+    D.wish ? `願い: ${D.wish}` : null, `一人称: ${D.firstPerson || '私'}`, D.speech ? `話し方: ${D.speech}` : null, '令呪: 3',
     D.servantId ? `サーヴァント: ${D.servantId}` : null, D.summon ? `召喚: ${D.summon}` : null,
     D.origin === '巻き込まれ' ? '出自: 巻き込まれ' : null,
     `メモ: ${D.memo || `${D.family}の出身。${FAMILIES.find((f) => f.key === D.family)?.note || ''}`}`,
@@ -309,12 +321,23 @@ import { REGION_OF_BIRTHPLACE, REGION_NAMES, LOOKS, WISH_TEXT } from '../data/ch
 /** 名前を振る。style：'日本' か '出身地' */
 export function rollName(cs, style = '日本') {
   const D = cs.d; const g = D.gender || cs.rng.pick(['男', '女']);
+  if (style === 'ハーフ') return halfName(cs, g);
   const region = style === '出身地' ? REGION_OF_BIRTHPLACE(D.birthplace) : '日本';
   const T = REGION_NAMES[region];
   if (!T) return `${cs.rng.pick(NAMES.sei)} ${cs.rng.pick(NAMES[g] || NAMES.その他)}`;
   const given = cs.rng.pick(T[g] || T.その他); const fam = cs.rng.pick(T.family);
   return T.order === 'family' ? `${fam} ${given}` : `${given}・${fam}`;
 }
+/** ハーフの名前（作者 12-21）：外国の名＋日本の姓、または日本の名＋外国の姓。出身地が外国ならその国、日本なら国を1つ選ぶ */
+function halfName(cs, g) {
+  const bp = REGION_OF_BIRTHPLACE(cs.d.birthplace);
+  const T = REGION_NAMES[bp] || REGION_NAMES[cs.rng.pick(Object.keys(REGION_NAMES).filter((k) => REGION_NAMES[k]))];
+  if (cs.rng.chance(0.5)) return `${cs.rng.pick(NAMES.sei)} ${cs.rng.pick(T[g] || T.その他)}`;
+  const jp = cs.rng.pick(NAMES[g] || NAMES.その他); const fam = cs.rng.pick(T.family);
+  return T.order === 'family' ? `${fam} ${jp}` : `${jp}・${fam}`;
+}
+/** 名前から姓を取り出す（「姓 名」は前、「名・姓」は後ろ） */
+export const familyOf = (name = '') => (name.includes('・') ? name.split('・').pop() : name.split(/\s+/)[0]).trim();
 export function draftLook(cs) {
   const D = cs.d; const r = cs.rng;
   const hair = RACES[D.race]?.look || r.pick(LOOKS.hair[D.gender] || LOOKS.hair.その他);
@@ -363,4 +386,29 @@ export function backstoryLine(D) {
   const det = D.fateDetail || [];
   const ok = (w) => Object.entries(w).every(([k, v]) => (k === 'family' ? D.family === v : k === 'fate' ? D.fate === v : k === 'role' ? D.role === v : k === 'xrole' ? (D.extraRoles || []).includes(v) : k === 'desire' ? (D.desires || []).includes(v) : k === 'sealed' ? !!D.sealed === v : /^d\d$/.test(k) ? det[Number(k[1])] === v : false));
   return BACKSTORY.find((b) => ok(b.when))?.text || '';
+}
+
+/**
+ * 全部おまかせで作る（作者 12-16）：すべての段階をダイスで決めて、仕上げの画面まで進めたシートを返す。
+ * 何度でも作り直せる（振り直しの回数は使わない）。名前の付け方・性別・種族の指定は引き継ぐ
+ */
+export function autoSheet(keep = {}) {
+  const cs = newSheet();
+  const D = cs.d;
+  cs.nameStyle = keep.nameStyle || '日本';
+  if (keep.gender) D.gender = keep.gender;
+  if (keep.race) D.race = keep.race;
+  rollBirth(cs);
+  D.name = rollName(cs, cs.nameStyle); D.nameAuto = true;
+  D.firstPerson = (FIRST_PERSON[D.gender] || FIRST_PERSON.その他)[0];
+  rollCircuits(cs);
+  rollParams(cs); if (D.params.運 >= 61) { cs.rerolls++; cs.luckBonus = true; }
+  rollRole(cs, { magic: false }); rollMagic(cs);
+  const keys = Object.keys(EXTRA_ROLES); D.chosenRole = keys[dN(cs, keys.length) - 1]; D.extraRoles = [D.chosenRole];
+  rollExtraRole(cs); D.extraRoles = [D.chosenRole, D.rolledRole];
+  rollSkills(cs); rollFate(cs); rollInner(cs);
+  cs.step = STEPS.length - 1;
+  D.appearance = draftLook(cs); D.wish = draftWish(cs); D.memo = draftMemo(cs);
+  cs.auto = true;
+  return cs;
 }

@@ -8,6 +8,7 @@
 //                                   （隣のエリアがその地形なら、拠点を移して陣地を構えるよう進言する）
 // =============================================================
 import { registerChoice, queueDecision } from './choices.js';
+import { CLIMATES } from '../data/geo.js';
 
 const S = (f) => `{{S:${f.id}}}`;
 const one = (v) => (Array.isArray(v) ? v[0] : v) || '';
@@ -83,7 +84,7 @@ export const awakenOpen = (f) => !/転機/.test(one(f?.servant?.awaken?.条件))
 const noFade = (f) => /はい|する|true|yes/i.test(one(f.servant.awaken?.消滅しない));
 // 変化：獣の特性を肉体に反映する（攻撃×(1＋ランク×2%)・受けるダメージ×(1−ランク×3%)）／怪力：攻撃×(1＋ランク×3%)
 const skillR = (f, re) => Math.max(0, ...(f?.servant?.skills || []).filter((k) => re.test(k.name)).map((k) => k.value || 0));
-export const bodyAtk = (f) => (1 + skillR(f, /^変化/) * 0.02) * (1 + skillR(f, /^怪力/) * 0.03);
+export const bodyAtk = (f) => (1 + skillR(f, /^変化/) * 0.02) * (1 + partRank(f, /^怪力/, '怪力') * 0.03); // 鬼種の魔：怪力を含む複合スキル（内訳で個別に。150節）
 export const bodyGuard = (f) => 1 - skillR(f, /^変化/) * 0.03;
 export const awakenAtk = (f) => (f?.awakened ? num(f.servant.awaken.倍率, SIG.awakenMul) : f?.beast ? BEAST.atk : isBeastNP(f) ? BEAST.passive : 1) * bodyAtk(f); // 獣化の宝具の常在効果（獣の如き戦い方）・変化・怪力
 export const awakenGuard = (f) => (f?.awakened ? SIG.awakenGuard : f?.beast ? BEAST.guard : 1) * bodyGuard(f);
@@ -358,7 +359,7 @@ export function druidSense(state, api) {
 export const trapMul = (state, owner) => (1 + skillVal(owner, /破壊工作/) * 0.1) * (skillVal(owner, /破壊工作/) && inForest(state, owner) ? 1.5 : 1);
 export const canSabotage = (f) => skillVal(f, /破壊工作/) > 0;
 /** 宝具の燃費（宝具効果.燃費: 1.6） */
-export const npCostMul = (f) => num(f?.servant?.npEffect?.燃費, 1);
+export const npCostMul = (f) => num(f?.servant?.npEffect?.燃費, 1) * navCostMul(f); // 航海術：船の宝具の燃費（150節）
 /** 戦いの燃費（宝具効果.戦闘の燃費: 1.6）：森で力を十全に引き出して戦うと、通常攻撃の魔力が増える（展開そのものは安い） */
 export const fightCostMul = (state, f) => (inForest(state, f) && hasForestHide(f) ? num(f?.servant?.npEffect?.戦闘の燃費, 1) : 1);
 // ---------- 変装（英霊のスキル） ----------
@@ -389,16 +390,17 @@ export function rideMul(state, atk, area, used, api) {
   if (u && !u.ride) { u.ride = true; api.log(state, 'narr', `${S(atk)}は駆ける勢いのまま斬り込んだ。馬上から振り下ろす一撃は、地に足をつけた時よりも重い。`, `騎乗の利：攻撃×${m}`, { factions: [atk.id] }); }
   return m;
 }
-export const upkeepMul = (f) => num(f?.servant?.npEffect?.維持の燃費, 1);
+export const upkeepMul = (f) => num(f?.servant?.npEffect?.維持の燃費, 1) * demonUpkeepMul(f); // 鬼種の魔（天性の魔）：維持の燃費（150節）
 
 // ---------- 散光星雲・双股剣（劉備 玄徳。DESIGN.md 114節。作者の想定：臣下の属性を引き出す／虹色の単純威力・最大で対国） ----------
 //   宝具効果.臣下の一軍: 宝具の名前（の一部）… その宝具を放つ時：
-//     相手が強大（相手の強さ ≥ 自分×1.15）→ 虹色の煌めき：威力×(1.5＋0.1×国の大きさ)、最大×2.0（国5で対国）
+//     相手が強大（相手の強さ ≥ 自分×1.15）→ 虹色の煌めき。主従の絆が「絆」の段階なら対国（蜀漢）が解禁（作者の決定 2026-12-08。間の段階は刻まない）
+//       解禁前：対軍・威力×(1.5＋0.1×国の大きさ)、最大×1.7 ／ 解禁後：対国（対界の扱い）・威力×(1.8＋0.1×国の大きさ)、最大×2.0
 //     そうでなければ臣下の一軍：乱戦＝張飛の軍／霊基半分以下＝趙雲の軍／ほか＝関羽・張飛・趙雲・諸葛亮から乱数
 //     国の大きさ＝自分の陣営の霊地の数＋同盟・共闘中の陣営の数＋相棒。義兄弟と同盟・共闘していると、その軍（虹色は誰か一人でも）×1.1
-import { pactOf } from './bond.js';
+import { pactOf, frelAdd } from './bond.js';
 import { resolveRelation } from './dialogue.js';
-export const SANGUO = { strong: 1.15, beam: 1.5, beamPer: 0.1, beamMax: 2.0, beamFull: 5, sibling: 1.1, roarMul: 1.1, guardMul: 0.85, heal: 0.1,
+export const SANGUO = { strong: 1.15, beam: 1.5, beamPer: 0.1, beamMax: 2.0, beamLockMax: 1.7, unlock: '絆', unlockBase: 1.8, sibling: 1.1, roarMul: 1.1, guardMul: 0.85, heal: 0.1,
   army: { 関羽: { mul: 1.25, name: '青龍' }, 張飛: { mul: 1.1, name: '長坂' }, 趙雲: { mul: 1, name: '白馬' }, 諸葛亮: { mul: 1, name: '八陣' } } };
 const SANGUO_TEXT = {
   関羽: '双剣の刃に、青い龍の光が宿った。――美髯の豪傑の一撃が、小さな体から放たれる。',
@@ -419,16 +421,38 @@ export function realmSize(state, f) {
 /** 同盟・共闘している義兄弟（名前に軍の名を含む）。name を省くと、誰か一人 */
 const siblingAlly = (state, f, name) => state.factions.find((x) => x !== f && x.alive && isPact(state, f, x)
   && resolveRelation(f.servant, x.servant).type === '義兄弟' && (!name || x.servant.name.includes(name)));
+/** 対国（蜀漢）の解禁：主従の絆が「絆」の段階 */
+export const sanguoUnlocked = (f) => bondTier(f?.bond ?? 0) === SANGUO.unlock;
+/** 対国の解禁の場面（主人公だけ・初めて絆の段階に届いた夜に一度。文は作者OK＝docs/LIUBEI_DRAFT.md 案A） */
+export function sanguoUnlockScene(state, api) {
+  const f = state.factions.find((x) => x.id === state.playerId);
+  if (!f || !f.alive || !one(f.servant?.npEffect?.臣下の一軍) || state.phase !== 'night' || !sanguoUnlocked(f) || f.sanguoUnlocked === f.servant.id) return false;
+  f.sanguoUnlocked = f.servant.id;
+  api.log(state, 'narr', `夜。${S(f)}は双剣を膝に置いて、刃をじっと見ていた。刀身の奥で、何かが灯っている。一人ぶんではない。もっと大勢の、懐かしい気配。`, '主従の絆が「絆」の段階に届いた', { factions: [f.id] });
+  api.log(state, 'speech', `${S(f)}：「……ああ、そうか。お前となら、もう一度、国を建てられる気がする。……べ、別に、深い意味はない。……少しだけ、ある」`, '双股剣：対国の出力が解禁された。強大な敵への虹色の煌めきが「対国」になる（威力×1.8〜2.0・対界の扱い）', { factions: [f.id], important: true });
+  return true;
+}
+/** 虹色の煌めきの時の宝具の扱い（作者の決定 2026-12-08：解禁前＝対軍・絆で解禁＝対国〔対界の扱い〕）。虹色でなければ null
+ *   扱い（見せ場の見込み・マスターをかばう・宝具の激突・範囲・街中の騒ぎ）だけを変える。威力は sanguoNP の倍率のまま */
+export function sanguoKind(state, atk, def, np) {
+  if (!isSanguoNP(atk, np) || !def?.sc || def.sc.power.value < atk.sc.power.value * SANGUO.strong) return null;
+  return sanguoUnlocked(atk) ? '対界' : '対軍';
+}
+/** 扱いを格上げした宝具の写し（虹色でなければ元のまま） */
+export function sanguoAsKind(state, atk, def, np) {
+  const k = np && sanguoKind(state, atk, def, np);
+  return k ? { ...np, type: `${k}${k === '対界' ? '（対国）' : ''}・虹色の煌めき` } : np;
+}
 /** 宝具を放つ時の倍率（演出つき）。対象でない宝具は 1 */
 export function sanguoNP(state, atk, def, np, used, api) {
   if (!isSanguoNP(atk, np)) return 1;
   const fx = { factions: [atk.id, def.id] }; const u = (used[atk.id] ||= {});
   if (def.sc.power.value >= atk.sc.power.value * SANGUO.strong) { // 強大な敵：虹色の煌めき
-    const realm = realmSize(state, atk);
-    let mul = Math.min(SANGUO.beamMax, SANGUO.beam + SANGUO.beamPer * realm);
+    const realm = realmSize(state, atk); const full = sanguoUnlocked(atk);
+    let mul = full ? Math.min(SANGUO.beamMax, SANGUO.unlockBase + SANGUO.beamPer * realm) : Math.min(SANGUO.beamLockMax, SANGUO.beam + SANGUO.beamPer * realm);
     const sib = siblingAlly(state, atk); if (sib) mul *= SANGUO.sibling;
     mul = Math.round(mul * 100) / 100;
-    api.log(state, 'climax', SANGUO_TEXT.beam + (realm >= SANGUO.beamFull ? SANGUO_TEXT.full : ''), `双股剣・虹色の煌めき：強大な敵に、国の大きさ${realm}で威力×${mul}${realm >= SANGUO.beamFull ? '（対国）' : ''}${sib ? `（義兄弟${sib.servant.name}との同盟×${SANGUO.sibling}）` : ''}`, { ...fx, important: true });
+    api.log(state, 'climax', SANGUO_TEXT.beam + (full ? SANGUO_TEXT.full : ''), `双股剣・虹色の煌めき：強大な敵に、国の大きさ${realm}で威力×${mul}${full ? '（対国・絆で解禁）' : '（対軍。対国は絆の段階で解禁）'}${sib ? `（義兄弟${sib.servant.name}との同盟×${SANGUO.sibling}）` : ''}`, { ...fx, important: true });
     return mul;
   }
   const half = atk.sHp / atk.sMaxHp <= 0.5;
@@ -441,6 +465,69 @@ export function sanguoNP(state, atk, def, np, used, api) {
   mul = Math.round(mul * 100) / 100;
   api.log(state, 'narr', SANGUO_TEXT[key], `双股剣・臣下の一軍（${key}の軍「${A.name}」）：威力×${mul}${notes.length ? `・${notes.join('・')}` : ''}`, fx);
   return mul;
+}
+// ---------- 双股剣：臣下の技のトレース（作者の決定 2026-12-08・docs/LIUBEI_DRAFT.md 第2節） ----------
+//   場面に応じて、宿る臣下が自然に切り替わる（作者の決定 2026-12-08）。技はその瞬間に効き、気配が変わった時だけ一行の描写。
+//   奇襲の一撃＝黄忠／最初の一撃＝関羽／範囲の宝具を向けられ、マスターがそば・マスターが狙われた＝趙雲／退く＝張飛／退く相手を追う＝馬超／退いた相手を見逃した＝諸葛亮。
+//   絆の深さでは変わらない（作者の決定）。パラメータのトレース（戦闘時パラメータ）とは別。
+export const TRACE = {
+  関羽: { firstHit: 1.3 }, 張飛: { retreat: 0.15, pursuedDmg: 0.8 }, 趙雲: { masterDmg: 0.8 },
+  黄忠: { ambush: 1.2 }, 馬超: { pursue: 0.2 }, 諸葛亮: { frel: 8 },
+};
+const TRACE_TEXT = {
+  関羽: { t: '双剣に、青い龍の気配が宿った。――万の軍の中を駆け、ただ一刀で敵将を斬って戻った、あの美髯の豪傑の太刀筋。', d: `万軍の一閃：最初の攻撃×${TRACE.関羽.firstHit}` },
+  張飛: { t: '双剣に、雷のような気配が宿った。――橋の上にただ一人で立ち、一喝で追う軍を止めた、あの殿の背中。', d: `殿の仁王立ち：退く見込み+${Math.round(TRACE.張飛.retreat * 100)}%・追撃で受けるダメージ×${TRACE.張飛.pursuedDmg}` },
+  趙雲: { t: '双剣に、白い気配が宿った。――主の子を懐に抱いたまま、敵陣を駆け抜けた、あの白馬の将の守り。', d: `抱いて駆ける：マスターをかばっても見込みが下がらない・マスターが受ける被害×${TRACE.趙雲.masterDmg}` },
+  黄忠: { t: '双剣に、老いてなお鋭い気配が宿った。――山の上から逆落としをかけ、敵の総大将を討った、あの老将の弓勢。', d: `逆落とし：奇襲の攻撃×${TRACE.黄忠.ambush}` },
+  馬超: { t: '双剣に、錦の気配が宿った。――敵の総大将を追い詰め、髭を切り袍を捨てて逃げさせた、あの若き騎将の追い足。', d: `錦の追撃：退く相手への追撃+${Math.round(TRACE.馬超.pursue * 100)}%` },
+  諸葛亮: { t: '双剣の周りに、静かな気配が満ちた。――七度捕らえて七度放ち、ついに心から従わせた、あの軍師の器。', d: `七縦七擒：とどめを刺さずに退かせた相手との友好度+${TRACE.諸葛亮.frel}` },
+};
+const hasTraceArt = (f) => !!one(f?.servant?.npEffect?.臣下の一軍) && f.alive !== false && f.sHp > 0;
+const wideKind = (np) => /対界|対城|対軍|対陣/.test(`${np?.type || ''}${np?.desc || ''}`);
+/** 気配を切り替える（変わった時だけ描写）。宿せなければ false */
+export function traceShift(state, f, key, api, foe = null) {
+  if (!hasTraceArt(f)) return false;
+  if (f._trace !== key) {
+    f._trace = key; const tx = TRACE_TEXT[key];
+    api.log(state, 'narr', tx.t, `双股剣・臣下の技（${key}）：${tx.d}`, { factions: [f.id, ...(foe ? [foe.id] : [])] });
+  }
+  return true;
+}
+export const traceOf = (f) => f?._trace || null;
+/** 戦いの終わり：宿した臣下を戻す */
+export function traceClear(state) { for (const f of state.factions) { if (f._trace) delete f._trace; if (f._traceHit) delete f._traceHit; } }
+/** 攻撃の瞬間：奇襲なら黄忠、その戦いの最初の一撃なら関羽 */
+export function traceAtk(state, atk, def, isAmbush, api) {
+  if (!hasTraceArt(atk)) return 1;
+  const first = !atk._traceHit; atk._traceHit = true;
+  if (isAmbush) { traceShift(state, atk, '黄忠', api, def); return TRACE.黄忠.ambush; }
+  if (first) { traceShift(state, atk, '関羽', api, def); return TRACE.関羽.firstHit; }
+  return 1;
+}
+/** 範囲の宝具を向けられ、マスターがそばにいる：趙雲 */
+export function traceGuardNP(state, def, atk, np, api) {
+  if (def.masterAlive && !def.split && wideKind(np)) traceShift(state, def, '趙雲', api, atk);
+}
+/** マスターが狙われた・宝具の余波を受ける：趙雲（被害の倍率） */
+export function traceMasterDmg(state, f, api, foe = null) {
+  return f.masterAlive && traceShift(state, f, '趙雲', api, foe) ? TRACE.趙雲.masterDmg : 1;
+}
+/** 趙雲が宿っていれば、マスターをかばう分の下げが無い（表示・判定用。切り替えはしない） */
+export const traceGuardFree = (f) => traceOf(f) === '趙雲';
+/** 退く：張飛 */
+export const traceRetreat = (state, f, api, foe = null) => (traceShift(state, f, '張飛', api, foe) ? TRACE.張飛.retreat : 0);
+/** 追撃で受けるダメージ：張飛が宿っていれば（退いた時に宿っている） */
+export const tracePursuedDmg = (fled) => (traceOf(fled) === '張飛' ? TRACE.張飛.pursuedDmg : 1);
+/** 退く相手を追う：馬超 */
+export const tracePursue = (state, foe, fled, api) => (traceShift(state, foe, '馬超', api, fled) ? TRACE.馬超.pursue : 0);
+/** 諸葛亮：とどめを刺さずに退かせた相手との友好度（戦いの後） */
+export function traceSpare(state, area, a, b, api) {
+  for (const [x, y] of [[a, b], [b, a]]) {
+    if (!hasTraceArt(x) || !x.alive || !y.alive || y.sHp <= 0 || y.location === area.id || x.location !== area.id) continue;
+    traceShift(state, x, '諸葛亮', api, y);
+    frelAdd(state, y, x, TRACE.諸葛亮.frel); frelAdd(state, x, y, TRACE.諸葛亮.frel);
+    api.log(state, 'diplo', `${S(x)}は、退く相手の背に刃を向けなかった。――七度捕らえて、七度放つ。その器は、いずれ相手の心に届く。`, `七縦七擒：${y.master.name}の陣営との友好度+${TRACE.諸葛亮.frel}（互いに）`, { factions: [x.id, y.id] });
+  }
 }
 /** 双股剣の一軍が残した守り・ひるみ（その戦いの間） */
 export const sanguoGuard = (used, def) => (used?.[def.id]?.sgGuard ? SANGUO.guardMul : 1) * (used?.[def.id]?.sgRoar ? SANGUO.roarMul : 1);
@@ -564,7 +651,7 @@ export const conspicuous = (state, f) => f?.snakeDay === state.turn;
 /** 無辜の怪物：与えるダメージ×1.05 */
 export const monsterMul = (atk) => (hasSk(atk, '無辜の怪物') ? 1.05 : 1);
 /** 無辜の怪物：戦う相手の幸運が下がる（宝具の回避） */
-export const unluck = (atk) => (hasSk(atk, '無辜の怪物') ? 1 : 0);
+export const unluck = (atk, def = null) => (hasSk(atk, '無辜の怪物') && !bishamon(def?.servant) ? 1 : 0); // 毘沙門の加護：幸運が下がらない（154節）
 /** 蔵知の司書：魔術師（キャスター・魔術師のマスター）にやや有利 */
 export const scholarMul = (atk, def) => (hasSk(atk, '蔵知の司書') && (def?.servant?.class === 'キャスター' || (def?.masterAlive && def.master && isMagus(def.master))) ? 1.05 : 1);
 /** 影の使い魔 */
@@ -587,3 +674,177 @@ export function enchantMul(state, f) {
   }
   return m;
 }
+
+// ---------- 作者の決めたスキル効果（2026-12-09。DESIGN.md 150節） ----------
+//   宗和の心得  … 相手の心眼・直感・見切りをランク分打ち消す。宝具を幸運で躱されにくい（skillFx.js・miseba.js・engine.js）
+//   仏門の加護  … 精神への干渉が効かない（懐柔＝魅了・格上への怯え）。勇猛と同じ扱い（mindGuard）
+//   鬼種の魔    … 天性の魔・怪力・カリスマ・魔力放出の複合（skillFx.js の系統と bodyAtk）。天性の魔：維持の燃費×(1−ランク×3%)
+//   天候操作    … 戦いの始めに、ランク×15%で得意な天候を呼ぶ。その戦いの間、天候はそれに変わり、呼んだ側は天候ごとの利を得る
+//   航海術      … 船の宝具の燃費×(1−ランク×6%)。船の宝具を持つなら、騎乗のように駆けられる（classActs.js isRider）
+//   皇帝の使節  … 交渉：相手が同盟・休戦・共闘を受けやすい（ランク×3）
+//   閉じるは現実の帳 … 退く見込み+ラウンド×5%、最大+15%（バーナム。作者「逃走時に若干効く」→「戦闘のラウンドごとに積み上がる」2026-12-10）
+export const SK150 = { demonUpkeep: 0.03, navCost: 0.06, envoyPer: 3, curtainPerRound: 0.05, curtainMax: 0.15, wxChance: 0.15 };
+export { isShipNP, hasShipNP, navRank, envoyBonus } from './skillFx.js'; // 循環を避けるため skillFx.js に置く
+import { navRank, partRank } from './skillFx.js';
+export const navCostMul = (f) => { const r = navRank(f); return r ? Math.round((1 - r * SK150.navCost) * 100) / 100 : 1; };
+export const demonUpkeepMul = (f) => { const r = partRank(f, /^天性の魔/, '天性の魔'); return r ? Math.round((1 - r * SK150.demonUpkeep) * 100) / 100 : 1; };
+export const mindGuard = (f) => !!f?.servant?.mindGuard || isBrave(f) || skillVal(f, /^(仏門の加護|精神耐性)/) > 0 || pollutionRank(f) > 0;
+export const mindGuardName = (f) => (f?.servant?.mindGuard && !(f.servant.skills || []).some((k) => /^(勇猛|仏門の加護|精神耐性)/.test(k.name)) ? (f.servant.role ? '聖者の役' : '狂気') : null) || (f?.servant?.skills || []).find((k) => /^(勇猛|仏門の加護|精神耐性)/.test(k.name))?.name || (pollutionRank(f) > 0 ? '精神汚染' : '勇猛');
+
+import { SK153, flagOn, pollutionRank, pollutionBondMul, sakeDrunk, grumpyBondMul } from './skillFx.js';
+export { SK153, pollutionRank, pollutionBondMul, sakeDrunk, grumpyBondMul };
+// ---------- 酒豪（張飛：精神汚染・血濡れの蛮勇・傍若無人の複合スキル。作者 2026-12-10。DESIGN 153節） ----------
+/** 血濡れの蛮勇：戦いのラウンドが進むほど攻撃が上がり、防御が下がる（ラウンドごと） */
+const valorStacks = (state, f) => { const r = partRank(f, /^血濡れの蛮勇/, '血濡れの蛮勇'); if (!r || !(state?._battling || state?._inMelee)) return [0, 0]; return [r, Math.min(3, state._round || 1)]; };
+export function valorAtk(state, f, api) {
+  const [r, n] = valorStacks(state, f); if (!r) return 1;
+  if (n >= 2 && api && f._valorLog !== state.phaseIndex) { f._valorLog = state.phaseIndex; api.log(state, 'narr', `${S(f)}の矛が、血を吸うほどに重くなっていく。――守りなど、とうに捨てている。`, `血濡れの蛮勇：${n}ラウンド目（攻撃×${valorAtkMul(r, n)}・防御×${valorDefMul(r, n)}）`, { factions: [f.id] }); }
+  return valorAtkMul(r, n);
+}
+const valorAtkMul = (r, n) => Math.round((1 + r * SK153.valorAtk * n) * 1000) / 1000;
+const valorDefMul = (r, n) => Math.round((1 - r * SK153.valorDef * n) * 1000) / 1000;
+/** 防御が下がった分だけ、受けるダメージが増える */
+export const valorTaken = (state, f) => { const [r, n] = valorStacks(state, f); return r ? Math.round(1 / valorDefMul(r, n) * 1000) / 1000 : 1; };
+/** 会心の一撃（共通の仕組み。今は傍若無人だけが持つ）：通常攻撃が会心になる見込み */
+export const CRIT_SOURCES = [['傍若無人', /^傍若無人/]];
+export function critChance(f) { let best = 0; for (const [part, re] of CRIT_SOURCES) best = Math.max(best, partRank(f, re, part)); return best * SK153.critPer; }
+export function critMul(state, atk, def, api) {
+  const p = critChance(atk); if (!p || !state.rng.chance(p)) return 1;
+  api.log(state, 'narr', `${S(atk)}の一撃が、構えごと${S(def)}を叩き伏せた。――お構いなしだ。`, `会心の一撃（傍若無人。見込み${Math.round(p * 100)}%・ダメージ×${SK153.critMul}）`, { factions: [atk.id, def.id] });
+  return SK153.critMul;
+}
+/** 傍若無人＋逃げを嫌う（張飛だけ）：退く見込みが下がる。NPCは戦わずに逃げ出す見込みが半分 */
+const hatesFlight = (f) => partRank(f, /^傍若無人/, '傍若無人') > 0 && flagOn(f, '逃げを嫌う');
+export const fleeHate = (f) => (hatesFlight(f) ? SK153.noFlee : 0);
+export const npcFleeMul = (state, f) => (hatesFlight(f) && f.id !== state.playerId ? SK153.noFleeNpc : 1);
+/** 朝：酒が切れて3日で不機嫌になる（絆の伸び×0.8・戦意+5）。NPCは半々で酒にありつく */
+export function sakeMorning(state, api) {
+  for (const f of state.factions) {
+    if (!f.alive || !(f.servant?.skills || []).some((k) => /^酒豪/.test(k.name))) continue;
+    f._sakeDay ??= state.turn;
+    if (f.id !== state.playerId && state.rng.chance(SK153.npcSake)) { f._sakeDay = state.turn; f._grumpy = false; continue; }
+    if (!f._grumpy && state.turn - f._sakeDay >= SK153.sakeDays) {
+      f._grumpy = true;
+      api.log(state, 'narr', `${S(f)}が、空の徳利を逆さに振っている。――酒が切れて${state.turn - f._sakeDay}日。機嫌は最悪だ。`, `酒豪：不機嫌（絆の伸び×${SK153.grumpyBond}・戦意+${SK153.grumpyWill}）。お出かけや食事で酒が出れば直る`, { factions: [f.id] });
+    }
+  }
+}
+// 閉じるは現実の帳：戦いのラウンドが進むほど積み上がる（作者 2026-12-10「戦闘のラウンドごと」）。+ラウンド×5%、最大+15%（3ラウンド目で上限）。戦いの外では効かない
+export const curtainRetreat = (state, f) => { const k = (f?.servant?.skills || []).find((x) => /^閉じるは現実の帳/.test(x.name)); if (!k || !(state?._battling || state?._inMelee)) return 0; return Math.round(Math.min(SK150.curtainMax, (state._round || 1) * SK150.curtainPerRound) * 100) / 100; };
+
+// 天候操作：戦いの間だけ天候を変える
+export const WX_FX = { // 呼んだ側の利（fieldInfo の攻撃・防御に掛ける）
+  霧: { def: 1.05, text: '濃い霧が戦場を呑み込んだ。白い闇の向こうで、気配だけが動く。' },
+  豪雪: { atk: 1.03, def: 1.02, text: '季節外れの雪が、吹雪となって吹き荒れた。' },
+  長雨: { atk: 1.02, def: 1.04, text: '黒雲が垂れこめ、叩きつけるような雨が降り出した。' },
+  猛暑: { atk: 1.05, text: '空気が焼けた。陽炎の向こうで、景色が歪む。' },
+  晴天: { atk: 1.04, text: '雲が裂け、まばゆい光が戦場に降り注いだ。' },
+  月夜: { atk: 1.02, def: 1.03, text: '雲が退き、冴えた月が戦場を照らし出した。' },
+};
+const wxOf = (f) => (f?.servant?.favWeather || []).find((w) => CLIMATES[w]) || '長雨';
+export function weatherStart(state, ids, api) {
+  if (state._wx) return;
+  const fs = (ids || []).map((id) => state.factions.find((f) => f.id === id)).filter((f) => f?.alive);
+  const c = fs.map((f) => ({ f, r: skillVal(f, /^天候操作/) })).filter((x) => x.r > 0).sort((a, b) => b.r - a.r)[0];
+  if (!c || !state.rng.chance(Math.min(0.9, c.r * SK150.wxChance))) return;
+  const key = wxOf(c.f);
+  state._wx = { key, owner: c.f.id, prev: state.climate };
+  state.climate = CLIMATES[key];
+  api.log(state, 'narr', `${S(c.f)}が天を仰いだ。――${(WX_FX[key] || {}).text || '空模様が一変した。'}`, `天候操作：この戦いの間、天候が「${CLIMATES[key].label}」に変わる（呼んだ側：${Object.entries(WX_FX[key] || {}).filter(([k]) => k !== 'text').map(([k, v]) => `${k === 'atk' ? '攻撃' : '防御'}×${v}`).join('・')}）`, { factions: fs.map((f) => f.id) });
+}
+export function weatherClear(state) { if (state._wx) { state.climate = state._wx.prev; delete state._wx; } }
+/** 今の戦いの天候（天候操作で変わっていればそれ） */
+export const battleClimate = (state) => state._wx?.key ?? state.map?.stage?.climate;
+/** 呼んだ側の利 { atk, def, note } */
+export const weatherFx = (state, f) => (state._wx && state._wx.owner === f.id ? { atk: WX_FX[state._wx.key]?.atk || 1, def: WX_FX[state._wx.key]?.def || 1, note: `天候操作（${CLIMATES[state._wx.key].label}）` } : null);
+
+// ---------- 幸運が効く場面（作者 2026-12-10。DESIGN.md 152節） ----------
+//   幸運がCより高い分（幸運−3）だけ効く。C以下の英霊は今までと変わらない。無辜の怪物の相手には幸運が1下がる（unluck）
+//   1. かすり傷で済む：通常攻撃を受けた時、(幸運−3)×4% でダメージ半分
+//   3. 九死に一生（悪運）：とどめの一撃（通常攻撃・宝具）を受けた時、(幸運−3)×5% で霊基1で踏みとどまる。1回の戦いで一度
+export const LUCK = { grazePer: 0.04, grazeMul: 0.5, survivePer: 0.05 };
+const luckOver = (def, atk) => Math.max(0, (def?.sc?.combat?.luck || 0) - unluck(atk, def) - 3);
+/** かすり傷：ダメージに掛ける値（1 か grazeMul） */
+export function luckGraze(state, atk, def, api) {
+  const p = luckOver(def, atk) * LUCK.grazePer;
+  if (!p || !state.rng.chance(p)) return 1;
+  api.log(state, 'narr', `刃は${S(def)}の身体をかすめただけだった。――運が良い。`, `幸運：かすり傷で済んだ（見込み${Math.round(p * 100)}%・ダメージ×${LUCK.grazeMul}）`, { factions: [def.id, atk.id] });
+  return LUCK.grazeMul;
+}
+/** 九死に一生：霊基が0になった直後に呼ぶ。踏みとどまれば true */
+export function luckSurvive(state, atk, def, used, api) {
+  if (def.sHp > 0 || !def.alive) return false;
+  const u = used?.[def.id]; if (u?.lucky || (!u && def._luckyAt === state.phaseIndex)) return false;
+  const p = luckOver(def, atk) * LUCK.survivePer;
+  if (!p || !state.rng.chance(p)) return false;
+  if (u) u.lucky = true; else def._luckyAt = state.phaseIndex;
+  def.sHp = 1;
+  api.log(state, 'climax', `とどめの一撃が、紙一重で急所を外れた。${S(def)}はまだ立っている。――悪運が強い。`, `幸運：九死に一生（見込み${Math.round(p * 100)}%・霊基1で踏みとどまる。この戦いで一度）`, { factions: [def.id, atk.id], important: true });
+  return true;
+}
+
+// ---------- 征夷の将（田村麻呂。2026-12-10 作者。DESIGN 154節） ----------
+import { bishamon } from './skillFx.js';
+export const SK154 = { awePer: 0.02, aweFlee: 0.2, subjPer: 0.008, subjCap: 0.04 };
+const seiiRank = (f) => skillVal(f, /^征夷の将/);
+/** 威光に怯える：征夷の将を持つ相手と戦い、精神への耐性が無い */
+export const awed = (f, foe) => !!foe && seiiRank(foe) > 0 && !mindGuard(f);
+const aweMul = (f) => Math.round((1 - seiiRank(f) * SK154.awePer) * 100) / 100;
+/** 受けるダメージ：威光に怯えた相手からの攻撃は ×(1−ランク×2%)。戦いごとに一度だけ描写 */
+export function aweTaken(state, def, atk, used, api) {
+  if (!awed(atk, def)) return 1;
+  const u = used?.[def.id]; const key = `${state.phaseIndex}:${atk.id}`;
+  if (api && (u ? !u.awe : def._aweLog !== key)) { if (u) u.awe = true; def._aweLog = key; api.log(state, 'narr', `征夷大将軍の威光が、${S(atk)}の足をすくませた。`, `征夷の将：威光・威圧（${S(atk)}からの攻撃×${aweMul(def)}）`, { factions: [def.id, atk.id] }); }
+  return aweMul(def);
+}
+/** 田村麻呂だけ（宝具効果.威光に怯えた敵は逃げる）：怯えた相手が退きやすい */
+export const aweFlee = (f, foe) => (awed(f, foe) && flagOn(foe, '威光に怯えた敵は逃げる') ? SK154.aweFlee : 0);
+/** 特攻（朝敵・反逆者・混沌）：当たるたびに積み上がる。戦いごとに元に戻る */
+export const subjTarget = (def) => /混沌/.test(def?.servant?.alignment || '') || [...(def?.servant?.originTags || []), ...(def?.servant?.traits || [])].some((t) => /朝敵|反逆者/.test(t));
+export function subjugateMul(state, atk, def, api, hit = true) {
+  const r = seiiRank(atk); if (!r || !subjTarget(def)) return 1;
+  const key = `${state.phaseIndex}:${def.id}`;
+  if (atk._subj?.key !== key) atk._subj = { key, n: 0, logged: false };
+  if (hit) atk._subj.n++;
+  const cap = r * SK154.subjCap; const v = Math.min(cap, atk._subj.n * r * SK154.subjPer);
+  if (v >= cap && !atk._subj.logged && api) { atk._subj.logged = true; api.log(state, 'narr', `${S(atk)}の剣が、まつろわぬ者を討つ将軍の剣になっていく。`, `征夷の将：特攻（朝敵・反逆者・混沌）が上限に（攻撃×${Math.round((1 + v) * 100) / 100}）`, { factions: [atk.id, def.id] }); }
+  return Math.round((1 + v) * 1000) / 1000;
+}
+
+// ---------- 呪縛・神仙の術（役小角。2026-12-11 作者。DESIGN 156節） ----------
+//   呪縛：戦いのラウンドの始めに、向き合っている相手を縛り上げる判定。縛られた相手は与えるダメージ×0.85・受けるダメージ×1.1（次の日の同じ時間帯まで）
+//   神仙の術：呪縛の判定で、相手の対魔力による減り方を半分にする（案A。英霊の魔術と対魔力の共通の仕組みは 0.47.0 で考える）
+import { PPD as PPD156 } from '../data/rules.js';
+export const SK156 = { base: 0.2, per: 0.03, spirit: 0.1, divine: 0.15, amPer: 0.05, magPer: 0.02, min: 0.05, max: 0.85, dealt: 0.85, taken: 1.1, last: PPD156 };
+const jubakuRank = (f) => skillVal(f, /^呪縛/);
+const shinsen = (f) => skillVal(f, /^神仙の術/) > 0;
+const holyOrDemon = (sv) => [...(sv?.traits || []), ...(sv?.skills || []).map((k) => k.name)].some((t) => /^(神性|魔性)/.test(t));
+/** 縛り上げる見込み。onMaster：前衛のマスターを縛る（霊的な存在ではない） */
+export function bindChance(caster, tgt, onMaster = false) {
+  const r = jubakuRank(caster); if (!r) return 0;
+  let p = SK156.base + r * SK156.per;
+  if (onMaster) p -= (tgt.master?.prof?.magic || 0) * SK156.magPer;
+  else {
+    p += SK156.spirit + (holyOrDemon(tgt.servant) ? SK156.divine : 0);
+    p -= (tgt.sc?.combat?.antiMagic || 0) * SK156.amPer * (shinsen(caster) ? 0.5 : 1);
+    p -= (tgt.servant?.stats?.mag || 0) * SK156.magPer;
+  }
+  return Math.round(Math.min(SK156.max, Math.max(SK156.min, p)) * 100) / 100;
+}
+/** ラウンドの始め：呪縛を持つ caster が、向き合う tgt を縛る判定 */
+export function bindRound(state, caster, tgt, api, onMaster = false) {
+  if (!caster?.alive || caster.sHp <= 0 || !tgt?.alive || !jubakuRank(caster)) return false;
+  if (onMaster && !tgt.masterAlive) return false;
+  const p = bindChance(caster, tgt, onMaster);
+  if (!state.rng.chance(p)) return false;
+  const until = state.phaseIndex + SK156.last; const key = onMaster ? '_mBound' : '_bound';
+  const fresh = !((tgt[key] ?? -1) >= state.phaseIndex);
+  tgt[key] = until;
+  if (fresh) api.log(state, 'narr', `${S(caster)}が印を結ぶ。――見えない縄が、${onMaster ? tgt.master.name : S(tgt)}${onMaster ? 'の身体' : 'の霊基'}を縛り上げた。`, `呪縛：見込み${Math.round(p * 100)}%${shinsen(caster) && !onMaster ? '（神仙の術：対魔力を半分無視）' : ''} → 与えるダメージ×${SK156.dealt}・受けるダメージ×${SK156.taken}（次の日の同じ時間帯まで）`, { factions: [caster.id, tgt.id] });
+  return true;
+}
+const boundNow = (state, f, key = '_bound') => (f?.[key] ?? -1) >= state.phaseIndex;
+export const bindDealt = (state, f) => (boundNow(state, f) ? SK156.dealt : 1);
+export const bindTaken = (state, f) => (boundNow(state, f) ? SK156.taken : 1);
+export const bindMasterDealt = (state, f) => (boundNow(state, f, '_mBound') ? SK156.dealt : 1);
+export const bindMasterTaken = (state, f) => (boundNow(state, f, '_mBound') ? SK156.taken : 1);

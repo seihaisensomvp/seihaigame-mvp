@@ -40,7 +40,7 @@ export function decideActivity(state, f, input = {}) {
   const me = f.id === state.playerId;
   const mode = me ? (input.playerLife || '自動') : (m.origin === '巻き込まれ' || m.keepDaily ? '日常優先' : '自動');
   const fat = fatigueOf(f);
-  const daily = hasDailyLife(m) && !f.dailyOff;
+  const daily = hasDailyLife(m) && (!f.dailyOff || (me && mode === '日常優先')); // 設定で「日常を優先」を選べば、休んでいても日常へ（Ver.0.50.0）
   let act = '戦争';
   if (fat >= ACTIVITY.collapseAt || f.sleepPlan > 0) act = '睡眠'; // 決断「眠る」
   else if (f.busySlot === state.phaseIndex) act = '決断'; // 時間を使う決断をした（移動・戦闘には出ない）
@@ -82,6 +82,7 @@ export function endOfSlot(state, SL, api) {
       const tpl = pickTemplate(rng, LIFE_TALK.neglect, { tone: inferToneTags(f.servant) });
       if (tpl) api.log(state, 'speech', `${api.S(f)}：${render(tpl.t, { '1st': f.servant.tone.firstPerson, end: rng.pick(f.servant.tone.endings) })}`, '', { factions: [f.id] });
       api.bondChange(state, f, ACTIVITY.neglectBond * (lover ? 2 : 1), `聖杯戦争をおろそかにした（日常生活${n}回）`, api);
+      if (f.lifeStance) f.lifeStance.clash = (f.lifeStance.clash || 0) + 1; // 日常の転機「英霊との衝突」（stance.js）
     } else if (n === 0 && hasDailyLife(f.master) && f.dailyOff && lover) {
       api.bondChange(state, f, ACTIVITY.warFocusBond, '日常を捨てて戦いに専念した', api);
     }

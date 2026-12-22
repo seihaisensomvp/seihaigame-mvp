@@ -27,6 +27,14 @@ function vars(state, f, rng, more = {}) {
 function adviceKeys(state, f) {
   const out = []; const area = state.map.byId[f.location];
   const foes = state.factions.filter((o) => o !== f && o.alive && !o.hidden);
+  // 噂・前触れの読み解き（作者OK 12-15）：出てから2日のあいだ、新しいものから先に
+  const clues = Object.entries(state.chatClues || {}).filter(([, d]) => state.turn - d <= 2).sort((x, y) => y[1] - x[1]);
+  for (const [k] of clues) {
+    if (!ADVICE[k]) continue;
+    if (k === 'clueName') { const t = foes.find((o) => o.id === state.clueNameFoe && !state.intel[f.id]?.[o.id]?.revealed); if (t) out.push([k, { foe: S(t) }]); continue; }
+    if (k === 'clueVessel' && state.vessel?.saved) continue;
+    out.push([k]);
+  }
   if (f.masterAlive && f.mHp / f.mMaxHp < 0.5) out.push(['masterHurt']);
   if (f.alive && f.sHp / f.sMaxHp < 0.4) out.push(['lowHp']);
   if (fatigueOf(f) >= 60 || fatiguePenalty(f).label) out.push(['sleep']);
@@ -53,6 +61,12 @@ function adviceKeys(state, f) {
   if (decisionStatus(state).some((d) => d.available && !d.unlocked)) out.push(['decision']);
   out.push(['calm']);
   return out;
+}
+
+/** 相談で読み解ける噂・前触れがあるか（フキダシを強調する。作者の要望 12-15） */
+export function hasClue(state) {
+  const f = me(state); if (!f?.alive || !f.masterAlive) return false;
+  return adviceKeys(state, f).some(([k]) => k.startsWith('clue'));
 }
 
 /**
@@ -91,6 +105,7 @@ export function servantTalk(state, mode, opt, api) {
     const keys = adviceKeys(state, f);
     const pick = keys.find(([k]) => !C.used.includes(k)) || keys[keys.length - 1];
     C.used.push(pick[0]);
+    if (pick[0].startsWith('clue')) state.chatClues[pick[0]] = -99; // 読み解いた噂は、もう言わない
     if (berserk) {
       const hintText = { sleep: '――休め、と言いたいらしい。', lowHp: '――退け、と言いたいらしい。', foeNear: '――その方角に敵がいる。', foeNearWeak: '――その方角に、強い何かがいる。', lowMana: '――腹が減った、と言いたいらしい。' }[pick[0]] || '';
       put(ADVICE.berserk, {}, { ...(pick[1] || {}), hint: hintText }, `相談：${pick[0]} ／ ${detail}`);

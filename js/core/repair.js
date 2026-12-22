@@ -6,7 +6,7 @@
 //   ・敵の陣営も使う（霊基が4割を切り、近くに敵がいない時）
 //   engine.js から呼ぶ。drama.js / engine.js は import しない（循環を避ける）
 // =============================================================
-import { registerDecision } from './decisions.js';
+import { registerDecision, HOOKS as DEC_HOOKS } from './decisions.js';
 import { pactOf } from './bond.js';
 import { render, pickTemplate, inferToneTags } from './dialogue.js';
 import { REPAIR, PPD, LEYLINE } from '../data/rules.js';
@@ -95,6 +95,6 @@ registerDecision({ key: '霊基の修復に専念する', cat: '戦略',
   desc: (s, f) => `英霊の傷を癒すことに専念する。1時間帯に霊基+${f ? healOf(s, f) : REPAIR.heal}（拠点の陣地×${REPAIR.workshopMul}・霊地×${REPAIR.leyMul}）、英霊の蓄え−${REPAIR.cost}。満タンになるか最長${REPAIR.maxDays}日まで、その場から動けない。敵に見つかると修復は止まり、逃げにくく（×${REPAIR.caughtFlee}）、最初の一合は守りが落ちる（×${REPAIR.caughtDef}）。身を潜めるので、敵とはぶつかりにくい（時間を使わない）`,
   cond: (s, f) => canStart(s, f),
   run: (s, f, api) => startRepair(s, f, api) }, '拠点を移す');
-registerDecision({ key: '霊基の修復をやめる', cat: '戦略', desc: '修復を切り上げて、また動けるようにする（時間を使わない）',
-  cond: (s, f) => (f.repair ? { ok: true } : { ok: false, hidden: true }),
-  run: (s, f, api) => endRepair(s, f, 'stop', api) }, '拠点を移す');
+// 「霊基の修復をやめる」は自動に（Ver.0.50.0）：移動先を指定した時・時間を使う決断をした時に切り上げる
+export function stopRepair(state, f, api) { if (f?.repair) endRepair(state, f, 'stop', api); }
+DEC_HOOKS.stopRepair = stopRepair;

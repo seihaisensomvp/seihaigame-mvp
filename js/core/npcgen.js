@@ -6,7 +6,7 @@
 //   シードから決まるので、同じシードなら同じ顔ぶれになる。
 // =============================================================
 import { RNG } from './rng.js';
-import { newSheet, rollBirth, rollName, rollCircuits, rollParams, rollRole, rollMagic, rollExtraRole, rollSkills, rollFate, rollInner, draftLook, draftWish, draftMemo, toMasterText } from './charmake.js';
+import { newSheet, rollBirth, rollName, familyOf, rollCircuits, rollParams, rollRole, rollMagic, rollExtraRole, rollSkills, rollFate, rollInner, draftLook, draftWish, draftMemo, toMasterText } from './charmake.js';
 import { parseSettings } from './parser.js';
 import { RACES } from '../data/race.js';
 
@@ -47,6 +47,12 @@ export function randomMasterText(seed, idx, servantId, summon, opt = {}) {
   if (cs.d.gender === 'その他' && cs.rng.chance(0.5)) cs.d.gender = cs.rng.pick(['男', '女']);
   if (opt.femaleChance && cs.d.gender === '男' && new RNG(`${seed}::empress${idx}`).chance(opt.femaleChance)) cs.d.gender = '女'; // 大アルカナ「3 女帝」：女性のマスターが多い（専用の乱数）
   cs.d.name = rollName(cs, cs.rng.chance(0.3) ? '出身地' : '日本');
+  { // ハーフの名前（1割）・姓を重ねない（作者 12-21）。ほかのダイスがずれないよう、名前だけの乱数で振り直す
+    const nr = new RNG(`${seed}::name${idx}`); const used = opt.usedFamilies;
+    if (nr.chance(0.1)) cs.d.name = rollName({ d: cs.d, rng: nr }, 'ハーフ');
+    for (let k = 0; used && used.has(familyOf(cs.d.name)) && k < 12; k++) cs.d.name = rollName({ d: cs.d, rng: nr }, nr.chance(0.3) ? '出身地' : '日本');
+    used?.add(familyOf(cs.d.name));
+  }
   rollCircuits(cs); rollParams(cs); rollRole(cs, { magic: false });
   if (cs.d.role === '非魔術師') cs.d.role = '魔術使い'; // 非魔術師はマスターとしては不利すぎるので、NPCは「魔術使い」以上に（巻き込まれは主人公だけの楽しみ）
   rollMagic(cs);
@@ -85,11 +91,12 @@ export function randomizeNpcMasters(data, seed, playerMasterId, keepServants = [
   order = [...must, ...first, ...later];
   // もとのマスターの触媒（その英霊を呼んだ聖遺物）を英霊ごとに覚えておく
   const catalystOf = Object.fromEntries(data.masters.filter((m) => m.servantId && m.catalyst).map((m) => [m.servantId, m.catalyst]));
+  const usedFamilies = new Set([player, ...nonePlayers].filter(Boolean).map((m) => familyOf(m.name))); // 姓を重ねない（主人公・残すマスターと）
   const fresh = slots.map((m, i) => {
     const sid = order[i]; if (!sid) return null;
     const cat = catalystOf[sid];
     const summon = cat && rng.chance(0.6) ? { type: '触媒召喚', catalyst: cat } : { type: rng.chance(0.75) ? '縁召喚' : '偶発召喚' };
-    const r = parseSettings(randomMasterText(seed, i, sid, summon, opt), 'master');
+    const r = parseSettings(randomMasterText(seed, i, sid, summon, { ...opt, usedFamilies }), 'master');
     return r.masters[0] || null;
   }).filter(Boolean);
   const ids = new Set([pm, ...fresh.map((m) => m.id), ...nonePlayers.map((m) => m.id)]);

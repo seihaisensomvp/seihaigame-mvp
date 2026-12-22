@@ -160,7 +160,7 @@ const WARM = {
     { t: '霧の朝。{A}が淹れた――というより、淹れようとして失敗した茶を、{Am}は笑いながら飲み干した。', when: { climate: '霧' } },
     { t: '雪がちらついていた。{A}は手のひらに落ちた雪片を、不思議そうに眺めていた。', when: { climate: '豪雪' } },
     { t: '月が明るい夜だった。{A}は珍しく、昔の歌を口ずさんでいた。', when: { climate: '月夜' } },
-    { t: '晴れた空の下、{A}は少しだけ目を細めた。「こういう日は、戦いを忘れそうになる」' },
+    { t: '晴れた空の下、{A}は少しだけ目を細めた。「こういう日は、戦いを忘れそうになる」', fair: true },
   ],
   親族: [
     { t: '{K}（{rel}）から短いメッセージが届いた。「ちゃんとご飯食べてる？」――{Am}は、少しだけ泣きそうになった。' },
@@ -200,10 +200,16 @@ export function warmSlot(state, api) {
   const mute = isBerserkServant(f.servant); // 言葉を失った英霊は、台詞のある場面を使わない
   for (let i = 0; i < 4 && !tp; i++) { cat = state.rng.pick(cats); tp = pickTemplate(state.rng, WARM[cat].filter((x) => (!x.when || Object.entries(x.when).every(([k, w]) => [].concat(w).includes(ctx[k]))) && !(mute && /「|話|声をかけ|口ずさ|笑っ|言い争/.test(x.t))), ctx); } // 言葉を失った英霊：台詞も会話もない場面だけ
   if (!tp) return;
+  // 雨・霧・雪の街や夜に「晴れた空の下」と言わない。選び直しに乱数は使わない（戦いの道筋を変えない）。合う文が無ければ、語らずに済ませる
+  let silent = false;
+  if (tp.fair && (['霧', '長雨', '豪雪'].includes(ctx.climate) || !['朝', '昼'].includes(ctx.slot))) {
+    const alt = [...WARM.天気, ...WARM.食事, ...WARM.夜更け].filter((x) => x.when && Object.entries(x.when).every(([a, w]) => [].concat(w).includes(ctx[a])) && !(mute && /「|話|声をかけ|口ずさ|笑っ|言い争/.test(x.t)) && !(/の朝。/.test(x.t) && ctx.slot !== '朝') && !(/夜だった/.test(x.t) && ctx.slot !== '夜'));
+    if (alt.length) tp = alt[state.phaseIndex % alt.length]; else silent = true;
+  }
   const k = cat === '親族' ? state.rng.pick(kin) : null;
   let text = render(tp.t, { A: S(f), Am: f.master.name, K: k?.name || '', rel: k?.rel || '', C: f.companion?.data?.name || '', Crel: f.companion?.data?.role || '' });
   if (f.voiceFound && f.servant.mask?.筆談) text = text.replace('他愛のない話が', '手帳を挟んだ他愛のないやりとりが').replace('と、ぽつりと話した', 'と、手帳に小さく書いた').replace('昔の歌を口ずさんでいた', '外套の中で、昔の歌の調子を指でなぞっていた').replace('困ったように笑っていた', 'フードの奥で、困ったように目を細めていた'); // 筆談の英霊
-  api.log(state, 'interlude', '幕間 ―― ひととき', '', { factions: [f.id], keep: true });
-  api.log(state, 'talk', text, '心温まる幕間', { factions: [f.id], flavor: true, keep: true });
+  if (!silent) api.log(state, 'interlude', '幕間 ―― ひととき', '', { factions: [f.id], keep: true });
+  if (!silent) api.log(state, 'talk', text, '心温まる幕間', { factions: [f.id], flavor: true, keep: true });
   if (cat !== '親族') api.bondChange(state, f, WARM_RULES.bond, '何気ないひととき', api);
 }

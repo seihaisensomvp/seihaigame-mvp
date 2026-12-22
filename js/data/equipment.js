@@ -83,10 +83,11 @@ export const ITEMS = {
 };
 
 /** 作成のレシピ（作り手：magus＝魔術師のマスター／caster＝キャスターや道具作成の英霊／smith＝鍛冶・武具作成の英霊／crafter＝工作のパーク） */
+//   alchemy＝作る腕+1の系統（錬金術・カバラ）のマスター。魔術の練度が低くても作れる簡単な品（作者 OK 12-22）
 export const RECIPES = [
   { id: 'jewel', by: ['magus'], mana: 25, note: '魔力を宝石に溜めておく' },
-  { id: 'healCharm', by: ['magus', 'caster'], mana: 15, note: '治癒の符を書く' },
-  { id: 'hidingCharm', by: ['magus', 'caster'], mana: 15, note: '隠蔽の護符を作る' },
+  { id: 'healCharm', by: ['magus', 'caster', 'alchemy'], mana: 15, note: '治癒の符を書く' },
+  { id: 'hidingCharm', by: ['magus', 'caster', 'alchemy'], mana: 15, note: '隠蔽の護符を作る' },
   { id: 'familiarCatalyst', by: ['magus', 'caster'], mana: 20, note: '使い魔の触媒を整える' },
   { id: 'scopeCrystal', by: ['caster'], mana: 30, note: '遠見の水晶を磨く' },
   { id: 'wardCoat', by: ['caster', 'crafter'], mana: 30, note: '防護の外套を仕立てる' },

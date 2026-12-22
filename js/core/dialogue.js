@@ -130,12 +130,14 @@ export function speak(rng, s, situation, ctx = {}, vars = {}, mem = null) { // m
     [dp['共通']?.[situation], '固有:共通'],
     [Array.isArray(dp[situation]) ? dp[situation] : null, '固有'],
   ];
-  for (const [list, src] of tryList) {
+  const MASTER_WORDS = /マスター|采配|主よ|主殿|我が主|ご主人/;
+  for (let [list, src] of tryList) {
+    if (list && ctx.noMaster) list = list.filter((x) => !MASTER_WORDS.test(typeof x === 'string' ? x : x?.t || '')); // 主のいない・その場にいない時は、マスターに呼びかける固有の台詞を使わない
     if (list && list.length) return { text: render(mem ? freshLine(mem.state, mem.key, list, rng, { always: true }) : rng.pick(list), vv), source: src, ...(toFoeSituation(situation) ? { foe: true } : {}) };
   }
   // 汎用の台詞：言葉を話さない英霊（狂気）は、狂気向けの台詞だけ。合うものが無い・汎用台詞を使わない設定なら、仕草に逃がす
   const mute = tone.includes('狂気');
-  const gen = (GENERIC_DIALOGUE[situation] || []).filter((x) => (!mute || [].concat(x.when?.tone || []).includes('狂気')) && !(ctx.noMaster && /マスター|采配|主よ/.test(x.t))); // 主を失った英霊は、いないマスターに呼びかけない
+  const gen = (GENERIC_DIALOGUE[situation] || []).filter((x) => (!mute || [].concat(x.when?.tone || []).includes('狂気')) && !(ctx.noMaster && MASTER_WORDS.test(x.t))); // 主を失った英霊は、いないマスターに呼びかけない
   const tpl = s.genericLines === false ? null : pickTemplate(rng, gen, { ...ctx, tone });
   if (tpl) {
     let text = render(tpl.t, vv);
@@ -250,7 +252,7 @@ export function politeLine(q, sv) {
   t = t.replace(/\{2nd\}/g, sv?.tone?.secondPerson || 'あなた').replace(/(^|[^一-龥])俺(?!たち)/g, `$1${sv?.tone?.firstPerson || 'わたし'}`);
   // 文ごとに、終わりを直す（「。」「！」「？」「…」「――」の前、または最後）
   return t.replace(/([^。！？!?…―」』\s]+?)([。！？!?…―]+|$)/g, (m, body, punc) => {
-    if (/ありがとう(ございます)?$|(^|[、。！？…―「\s])(そう|こう|どう|もう|ああ)$/.test(body)) return m; // 「ありがとう」「そう」などは動詞ではない
+    if (/ありがとう(ございます)?$|(^|[、。！？…―「\s])(そう|こう|どう|もう|ああ|うむ|ふむ|むう|うん|ううむ)$/.test(body)) return m; // 「ありがとう」「そう」「うむ」などは動詞ではない（「うむ」→「うみます」にしない）
     if (/ぬ$/.test(body) && !/死ぬ$/.test(body)) return m; // 古風な打ち消し（「交えぬ」「分からぬ」）は、そのまま
     if (/(だったか|ないか)$/.test(body)) { for (const [re, to] of POLITE_ENDS) if (re.test(body)) return body.replace(re, to) + punc; }
     if (/(です|ます|ません|ました|でした|でしょう|ましょう|ください|ね|よ|わ|か)$/.test(body) && !/(だよ|だね|だわ|ぞよ)$/.test(body)) return m;

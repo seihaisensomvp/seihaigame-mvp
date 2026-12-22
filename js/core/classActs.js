@@ -10,6 +10,7 @@
 import { registerDecision, playerOf, hasSkill, visibleEnemies, labelOf } from './decisions.js';
 import { PPD } from '../data/rules.js';
 import { pactOf } from './bond.js';
+import { navRank } from './skillFx.js';
 import { shortestPath } from './mapgen.js';
 import { inferToneTags, pickTemplate, render } from './dialogue.js';
 
@@ -17,7 +18,7 @@ const S = (f) => `{{S:${f.id}}}`;
 const nextSlot = (s) => (s.turn - 1) * PPD + (s.slotIdx || 0);
 const dist = (s, a, b) => { const p = shortestPath(s.map, a, b); return p ? p.length - 1 : 99; };
 export const isArcher = (f) => f.servant.class === 'アーチャー' || hasSkill(f.servant, '千里眼');
-export const isRider = (f) => f.servant.class === 'ライダー' || (f.servant.skills.find((k) => k.name.includes('騎乗'))?.value || 0) >= 5;
+export const isRider = (f) => f.servant.class === 'ライダー' || (f.servant.skills.find((k) => k.name.includes('騎乗'))?.value || 0) >= 5 || navRank(f) >= 5; // 航海術：船の宝具なら騎乗のように（150節）
 export const isAssassin = (f) => f.servant.class === 'アサシン' || hasSkill(f.servant, '気配遮断');
 export const isCaster = (f) => f.servant.class === 'キャスター';
 

@@ -12,10 +12,12 @@ export const FATE_HOOK = { addFix: null, giveItem: null };
 const giveItem = (...a) => FATE_HOOK.giveItem?.(...a);
 const S = (f) => `{{S:${f.id}}}`;
 const meOf = (s) => s.factions.find((f) => f.id === s.playerId);
+/** 運命の細目が書かれていない主人公の、言葉の抜けを防ぐ（総点検 12-22） */
+const FATE_BLANK = { 相棒: ['相棒', '人'], 離別: ['人'], 復讐: ['仇'], 背信: ['仲間'], 友情: ['友'], 特務: ['依頼主'], 服従: ['主'], 責任: ['大切なもの'] };
 function fill(t, s, me, arc) {
   const d = arc?.detail || []; const t2 = arc?.target ? s.factions.find((f) => f.id === arc.target) : null;
   const C = arc?.partnerName || me.companion?.data?.name || '';
-  return String(t || '').replace(/\{Am0\}/g, arc?.masterName || me.master.name).replace(/\{C\}/g, C).replace(/\{Am\}/g, me.master.name).replace(/\{A\}/g, S(me)).replace(/\{d(\d)\}/g, (m, i) => d[i] || '')
+  return String(t || '').replace(/\{Am0\}/g, arc?.masterName || me.master.name).replace(/\{C\}/g, C).replace(/\{Am\}/g, me.master.name).replace(/\{A\}/g, S(me)).replace(/\{d(\d)\}/g, (m, i) => d[i] || FATE_BLANK[arc?.type]?.[i] || '')
     .replace(/\{Tm\}/g, t2?.master.name || '').replace(/\{T\}/g, t2 ? S(t2) : '').replace(/\{exec\}/g, term('執行者')).replace(/\{origin\}/g, term('起源'));
 }
 /** 運命の台本。相棒が同行者として来ている時は、partner の文に差し替える */

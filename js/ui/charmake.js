@@ -12,6 +12,7 @@ import * as SK from '../core/skills.js';
 import { parseSettings } from '../core/parser.js';
 import { ELEMENTS, MAGECRAFT_FX, ORIGINS, ABILITIES, term } from '../data/mystic.js';
 import { RACES } from '../data/race.js';
+import { SPEECH_TYPES, SPEECH_ORDER } from '../data/speech.js'; // 話し方の型（作者 OK 12-17）
 import { ROLE_DETAIL, WEAPON_SETS } from '../data/roleDetail.js';
 import { ITEMS } from '../data/equipment.js';
 
@@ -140,10 +141,11 @@ function stepBody() {
   const D = cs.d;
   switch (CM.STEPS[cs.step]) {
     case '生まれ': return `
+      <div class="cm-autoall">${btn('auto', '🎲 全部おまかせで作る', 'data-primary')}<small class="cm-note">すべてダイスで決めて、仕上げの画面まで進めます。気に入るまで何度でも作り直せます。</small></div>
       <p class="cm-flavor">はじめに、あなたがどこで、どんな家に生まれたのかを決める。</p>
       <label class="cm-field">名前 <input id="cmName" value="${esc(D.name || '')}" placeholder="例：桐生 湊" autocomplete="off"> ${btn('name', '🎲 名前')}</label>
-      <label class="cm-field">名前の付け方 <select id="cmNameStyle"><option value="日本" ${cs.nameStyle !== '出身地' ? 'selected' : ''}>日本人風</option><option value="出身地" ${cs.nameStyle === '出身地' ? 'selected' : ''}>出身地に合わせる</option></select></label>
-      <p class="cm-note">名前は空欄なら、生まれを振った時に自動で決まります。「出身地に合わせる」なら、ロンドン生まれは英国風、上海生まれは中国風の名前になります。</p>
+      <label class="cm-field">名前の付け方 <select id="cmNameStyle"><option value="日本" ${!['出身地', 'ハーフ'].includes(cs.nameStyle) ? 'selected' : ''}>日本人風</option><option value="出身地" ${cs.nameStyle === '出身地' ? 'selected' : ''}>出身地に合わせる</option><option value="ハーフ" ${cs.nameStyle === 'ハーフ' ? 'selected' : ''}>ハーフ</option></select></label>
+      <p class="cm-note">名前は空欄なら、生まれを振った時に自動で決まります。「出身地に合わせる」なら、ロンドン生まれは英国風、上海生まれは中国風の名前になります。「ハーフ」なら、外国の名と日本の姓、または日本の名と外国の姓を組み合わせます。</p>
       <label class="cm-field">性別 <select id="cmGender"><option value="">おまかせ（ダイス）</option>${['男', '女', 'その他'].map((g) => `<option ${D.gender === g ? 'selected' : ''}>${g}</option>`).join('')}</select></label>
       <label class="cm-field">種族 <select id="cmRace" ${D.quality ? 'disabled' : ''}>${Object.keys(RACES).map((k) => `<option ${(D.race || '人間') === k ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></label>
       ${D.race && D.race !== '人間' ? `<p class="cm-note">${esc(RACES[D.race].note)}（魔術回路と能力のダイスに上乗せ・下乗せがある。魔術回路を振ったあとは変えられない）</p>` : ''}
@@ -198,11 +200,13 @@ function stepBody() {
       ${rescue ? `<div class="cm-rescue"><b>救済</b>：どこにもAが出なかった。1つだけAにできる。<select id="cmRescue"><option value="">――</option><option value="質">魔術回路・質</option><option value="量">魔術回路・量</option>${Object.keys(PARAMS).map((k) => `<option value="${k}">能力・${k}</option>`).join('')}${D.skills.map((s, i) => `<option value="skill:${i}">スキル・${esc(CM.skillName(s))}</option>`).join('')}</select> ${btn('rescue', 'Aにする')}</div>` : ''}
       ${weaponHtml()}
       <label class="cm-field">一人称 <select id="cmFirst">${(CM.FIRST_PERSON[D.gender] || CM.FIRST_PERSON.その他).map((x) => `<option ${D.firstPerson === x ? 'selected' : ''}>${x}</option>`).join('')}</select></label>
+      <label class="cm-field">話し方 <select id="cmSpeech"><option value="">おまかせ（キャラシートから決める）</option>${SPEECH_ORDER.map((x) => `<option value="${x}" ${D.speech === x ? 'selected' : ''}>${x}　${esc(SPEECH_TYPES[x].sample)}</option>`).join('')}</select></label>
       <label class="cm-field col">容姿 ${auto}<textarea id="cmLook" rows="2">${esc(D.appearance || '')}</textarea></label>
       <label class="cm-field col">願い ${auto}<input id="cmWish" value="${esc(D.wish || '')}"></label>
       <label class="cm-field col">来歴 ${auto}<textarea id="cmMemo" rows="3">${esc(D.memo || '')}</textarea></label>
       <label class="cm-field">英霊 <select id="cmServant"><option value="">縁に任せる（ランダム）</option>${sv.map((x) => `<option value="${esc(x.id)}" ${D.servantId === x.id ? 'selected' : ''}>${esc(x.class)}：${esc(x.alias || '真名不明の英霊')}</option>`).join('')}</select></label>
       <label class="cm-field">召喚 <select id="cmSummon">${['', '触媒召喚', '縁召喚', '偶発召喚'].map((x) => `<option value="${x}" ${D.summon === x ? 'selected' : ''}>${x || '自動'}</option>`).join('')}</select></label>
+      ${cs.auto ? `<div class="cm-autoall">${btn('auto', '🎲 全部おまかせで作り直す')}<small class="cm-note">何度でも作り直せます（振り直しの回数は減りません）。名前の付け方・性別・種族の指定はそのまま使います。</small></div>` : ''}
       <div class="cm-final">${btn('copy', 'テキストをコピー')}${btn('start', 'この主人公で始める', 'data-primary')}</div>
       <p class="cm-note">英霊は仮称で選ぶ（真名は、召喚してからのお楽しみ）。「この主人公で始める」と、選んだ英霊の元のマスターと入れ替わって参加する。テキストは設定テキストの[マスター]としても使える。</p>`;
     }
@@ -294,6 +298,7 @@ function syncInputs() {
   document.querySelectorAll('#charmake .cmRoleDetail').forEach((el) => { D.roleDetail ||= {}; D.roleDetail[el.dataset.role] = el.value; });
   if (g('cmWeapon')) D.weapon = g('cmWeapon').value;
   if (g('cmFirst')) D.firstPerson = g('cmFirst').value;
+  if (g('cmSpeech')) D.speech = g('cmSpeech').value || null; // 話し方の型（作者 OK 12-17）
   if (g('cmLook')) D.appearance = g('cmLook').value.trim();
   if (g('cmWish')) D.wish = g('cmWish').value.trim();
   if (g('cmMemo')) D.memo = g('cmMemo').value.trim();
@@ -308,6 +313,7 @@ function act(a) {
   if (a.startsWith('re:')) { if (!CM.useReroll(cs)) return; re = true; a = a.slice(3); }
   lastRolled = true;
   if (a === 'close') { close(); return; }
+  if (a === 'auto') { const keep = { nameStyle: cs.nameStyle, gender: cs.auto ? cs.keepGender : D.gender, race: D.race }; const sv = D.servantId; const sm = D.summon; cs = CM.autoSheet(keep); cs.keepGender = keep.gender; if (cs.auto && sv) cs.d.servantId = sv; if (sm) cs.d.summon = sm; render(); return; } // 全部おまかせ（作者 12-16）
   if (a === 'back') { cs.step = Math.max(0, cs.step - 1); lastRolled = false; }
   else if (a === 'next') { if (done()) cs.step++; lastRolled = false; if (CM.STEPS[cs.step] === '仕上げ') { // 自由記入欄に下書きを入れておく
       if (!D.appearance) D.appearance = CM.draftLook(cs); if (!D.wish) D.wish = CM.draftWish(cs); if (!D.memo) D.memo = CM.draftMemo(cs); } }

@@ -7,6 +7,7 @@
 // （ただし一度でも接触したことのある相手に限る）。DOMには触れない。
 // =============================================================
 import * as RL from './ruler.js';
+import { envoyBonus } from './skillFx.js';
 import { ARCANA_FX } from '../data/arcana.js';
 import { DIFFICULTY } from '../data/drama.js';
 import { PACT, FACTION_REL, BOND } from '../data/rules.js';
@@ -82,8 +83,11 @@ export function evaluatePact(state, a, b, type, target = null) {
   if (rt === '宿敵') parts.push(['英霊の宿敵', -PACT.rivalServantPenalty]);
   // 主従の絆が低いと、英霊が外交に口を出す余地が減る（＝勝手に組めない）
   if (a.bond < -20) parts.push(['英霊が従わない', -10]);
+  if (type === '同盟' && [a, b].some((x) => (x.servant?.trueClass || x.servant?.class) === 'アヴェンジャー')) parts.push(['アヴェンジャー（協調が苦手）', -12]); // ARCANA_DRAFT 6-1
+  if (b.servant?.class === 'プリテンダー') parts.push(['プリテンダー（語り）', 8 + (b.servant.extraMods?.pact || 0)]); // ARCANA_DRAFT 6-9
   if (sankoRei(b)) parts.push(['三顧の礼', PACT.sankoRei ?? 15]); // 劉備：手を組みたくなる人徳
-  const rp = RL.rulerPact(state, b); if (rp) parts.push(rp); // ルーラー：中立の裁定者・権威
+  const rp = RL.rulerPact(state, b); if (rp) parts.push(rp);
+  const ev = envoyBonus(b); if (ev) parts.push(ev); // 皇帝の使節：交渉の名手（150節） // ルーラー：中立の裁定者・権威
   // 相手の話術・魅力（キャラシートのマスクデータ）
   const talk = (b.master?.sheet?.perks?.話術 || 0) * 2 + ((b.master?.sheet?.params?.魅 ?? 3) - 3) * 2;
   if (talk) parts.push(['相手の話術・魅力', talk]);
@@ -168,6 +172,7 @@ export function diplomacyPhase(state, api, input = {}) {
       if (ch > 0 && rng.chance(ch)) {
         delete state.pacts[k];
         state.betrayal[x.id] = y.id; // 次に会った時、必ず奇襲
+        if (y.id === state.playerId) ((state._hist ||= {})[x.id] ||= []).push({ k: 'betray', at: state.phaseIndex }); // 物語の糸（語り部 段階4）
         RL.addViolation(state, x, '協定破り', api); // ルーラーの裁定
         const r = frelAdd(state, x, y, FACTION_REL.delta.betrayal);
         api.emit(state, DIPLO.betrayal, {}, varsFor(api, state, x, y), 'diplo', `裏切り（思考:${th.key} 確率${ch}・親密さ×${intimacy.mul}）友好度 ${r.before}→${r.after}`, { factions: [x.id] });

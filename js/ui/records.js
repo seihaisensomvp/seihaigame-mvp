@@ -121,7 +121,7 @@ export function guideHtml(state, lastResult) {
   const S = (f) => esc(labelFor(state, A.f.id, f));
   const p = (x) => `${Math.round(x * 100)}%`;
   const foes = A.foes.map((x) => `<tr><td>${S(x.f)}</td><td>${x.known ? 'わかる' : '不明'}</td><td>${p(x.win)}</td><td>${p(x.ambush)}</td><td>${x.pct}%</td></tr>`).join('');
-  const recs = Object.entries(A.rec).map(([k, why]) => `<li><b>${esc(k)}</b>：${esc(why)}</li>`).join('') || '<li>今は特にない。方針を整えて「次へ」</li>';
+  const recs = Object.entries(A.rec).map(([k, why]) => `<li><b>${esc(k)}</b>：${esc(why)}</li>`).join('') || '<li>今は特にない。方針を整えて「再生」</li>';
   const res = lastResult ? `<div class="card"><h2>振り返り（前回のスコア）</h2><p><b>${lastResult.total}点</b>（${esc(lastResult.diff)}×${lastResult.mul}）</p><ul>${lastResult.parts.map(([k, v]) => `<li>${esc(k)}：${v}</li>`).join('')}</ul>${lastResult.win ? '' : '<p class="hint">勝てなかった時は：序盤は偵察と霊地確保で魔力を貯め、格上の敵（勝てる見込み5割未満）とは戦わずに退き、真名を看破してから挑むと勝率が上がります。</p>'}</div>` : '';
   return `
     <div class="card"><h2>いまの状況（数値で見る）</h2>

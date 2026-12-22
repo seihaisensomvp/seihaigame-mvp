@@ -6,6 +6,7 @@
 // =============================================================
 import { ALIGN, WISH, TEMPER, BOND, FACTION_REL, POLICY_TASTE, AFFILIATION, THINKING, AGE, ageGroupOf, PPD } from '../data/rules.js';
 import { inferToneTags, resolveRelation } from './dialogue.js';
+import { setBridge } from './bridge.js';
 
 const r1 = (n) => Math.round(n * 10) / 10;
 /** 他のファイルから足す計算（disobeyAdd：不服従の確率に足す。wish.js） */
@@ -83,6 +84,8 @@ export const factionTier = (v) => tierOf(FACTION_REL.tiers, v);
 
 /** 絆を変化させ、前後の値と段階を返す */
 export function changeBond(f, delta) {
+  if (delta > 0 && (f.servant?.trueClass || f.servant?.class) === 'アヴェンジャー') delta *= 0.8;
+  if (delta > 0 && f.servant?.extraMods?.bond) delta *= f.servant.extraMods.bond; // アルターエゴ「理想」・プリテンダー「王」：絆が伸びやすい // アヴェンジャーの不得意「協調」：絆が伸びにくい（ARCANA_DRAFT 6-1）
   const before = f.bond; const tb = bondTier(before);
   f.bond = r1(clamp(f.bond + delta, -100, 100));
   return { before, after: f.bond, delta: r1(delta), tierBefore: tb, tierAfter: bondTier(f.bond) };
@@ -153,6 +156,8 @@ export function createPact(state, a, b, type, turns, target = null) {
   const prev = state.pacts[pairKey(a.id, b.id)];
   state.pacts[pairKey(a.id, b.id)] = { type, since: state.phaseIndex, until: state.phaseIndex + turns * PPD, target, members: [a.id, b.id], ...(prev?.bound && type === '同盟' ? { bound: true } : {}) }; // bound：大アルカナ「吊るされた男」の固い同盟（更新しても残る）
   (state.pactHist ||= {})[pairKey(a.id, b.id)] = type; // 前に協定を結んだことがある（元の盟友）
+  for (const [x, y] of [[a, b], [b, a]]) if (x.id === state.playerId) ((state._hist ||= {})[y.id] ||= []).push({ k: 'pact', at: state.phaseIndex }); // 物語の糸（語り部 段階4）
+  for (const [x, y] of [[a, b], [b, a]]) if (x.id === state.playerId) setBridge(state, 'pact', y); // つなぎ（段取り4）
   PACT_HOOK.on?.(state, a, b, type);
 }
 /** f の協定相手（同盟・共闘）の一覧 */

@@ -7,6 +7,8 @@
 //   ・縁者（家族や近しい人）：ふだんは支えになり、悪辣な陣営に狙われる。疎開させる・守る・逆に狙う
 //   DOMには触れない。乱数は state.rng（進行と同じ。再現できる）
 // =============================================================
+import { pickScene } from './scenes.js';
+import * as KIN_FOILED from '../data/scenes/kinFoiled.js';
 import { hasArcana } from './arcana.js';
 import { ARCANA_FX } from '../data/arcana.js';
 import { TIES, KIN, DIRTY, MONEY, OUTING, DISPOSITION } from '../data/world.js';
@@ -18,6 +20,7 @@ import { affGain, affOf, track } from './drama.js';
 import { labelFor } from './intel.js';
 import { secondOf, isBerserkServant, loreSentences } from './dialogue.js';
 import * as WM from './warmth.js';
+import { sakeDrunk } from './skillFx.js';
 import { DATE_LINES, MOURN, LURE } from '../data/lure.js';
 
 /** 他のファイル（lure.js）から、お出かけの後に処理を差し込む */
@@ -83,6 +86,12 @@ export function initWorld(state, api) {
   }
 }
 
+/** 因縁の文の差し込み：{Bg}＝相手の下の名前（「有栖川 玲」→玲、「リーゼロッテ・シュタイナー」→リーゼロッテ） */
+function tieVars(me, o) {
+  const n = String(o.master.name || '');
+  const Bg = /\s/.test(n) ? n.split(/\s+/).pop() : n.includes('・') ? n.split('・')[0] : n;
+  return { A: me.master.name, B: o.master.name, Bg };
+}
 /** 開幕時に主人公が知っていること（因縁・縁者） */
 export function openingWorld(state, api) {
   const me = meOf(state); if (!me) return;
@@ -90,7 +99,7 @@ export function openingWorld(state, api) {
     if (!t.known || ![t.a, t.b].includes(me.id)) continue;
     const o = byId(state, t.a === me.id ? t.b : t.a);
     const ty = TIES.types.find((x) => x.key === t.key);
-    api.log(state, 'narr', fill(ty.text, { A: me.master.name, B: o.master.name }), `因縁：${t.key}（友好度${ty.frel}・執着${ty.fix}）`, { factions: [me.id], important: true });
+    api.log(state, 'narr', fill(ty.start || ty.text, tieVars(me, o)), `因縁：${t.key}（友好度${ty.frel}・執着${ty.fix}）`, { factions: [me.id], important: true }); // 答えではなく、にじませる始まりの文（作者 OK 12-17）
   }
   const mine = state.kin.filter((k) => k.fid === me.id);
   if (mine.length) api.log(state, 'narr', `${me.master.name}には、守りたい人がいる。${mine.map((k) => `${k.name}（${k.rel}）`).join('、')}――この街で、普段どおりに暮らしている。`, '縁者：ふだんは支えになるが、狙われることもある（決断「縁者を疎開させる」）', { factions: [me.id] });
@@ -101,10 +110,16 @@ export function onMeet(state, a, b, api) {
   const me = [a, b].find((f) => f.id === state.playerId); if (!me?.masterAlive) return;
   const o = me === a ? b : a;
   for (const t of state.ties) {
-    if (t.known || ![t.a, t.b].includes(me.id) || ![t.a, t.b].includes(o.id) || !o.masterAlive) continue;
-    t.known = true;
+    if (![t.a, t.b].includes(me.id) || ![t.a, t.b].includes(o.id) || !o.masterAlive) continue;
     const ty = TIES.types.find((x) => x.key === t.key);
-    api.log(state, 'climax', fill(TIES.revealText, { A: me.master.name, B: o.master.name, key: t.key }), fill(ty.text, { A: me.master.name, B: o.master.name }), { factions: [me.id], important: true });
+    // 初めて会った時：過去の場面（隠れていた因縁もここで判明）／2度目（別の時間帯）：呼び方ににじむ（作者 OK 12-17）
+    if (!t.metAt) {
+      t.known = true; t.metAt = state.phaseIndex || 1;
+      api.log(state, 'climax', fill(ty.meet || ty.text, tieVars(me, o)), `因縁：${t.key}（${fill(ty.text, { A: me.master.name, B: o.master.name })}）`, { factions: [me.id], important: true });
+    } else if (!t.againDone && (state.phaseIndex || 1) > t.metAt && ty.again) {
+      t.againDone = true;
+      api.log(state, 'narr', fill(ty.again, tieVars(me, o)), `因縁：${t.key}（2度目）`, { factions: [me.id], keep: true });
+    }
   }
 }
 
@@ -112,6 +127,7 @@ export function onMeet(state, a, b, api) {
 // 遭遇時の態度
 // =============================================================
 export function dispositionOf(state, me, t) {
+  if (state.talkStage?.[t.id]?.end && me.id === state.playerId) return '敵対'; // 話し合いを終えた相手（talkStage.js）
   const rel = frelGet(state, me, t); const tier = factionTier(rel);
   const fix = Math.max(me.fix?.[t.id]?.m || 0, t.fix?.[me.id]?.m || 0, me.fix?.[t.id]?.s || 0, t.fix?.[me.id]?.s || 0);
   const tie = state.ties?.find((x) => x.known && [x.a, x.b].includes(me.id) && [x.a, x.b].includes(t.id));
@@ -202,12 +218,17 @@ function resolveThreat(state, k, api) {
   const { rng } = state;
   const by = byId(state, k.threat.by); const owner = byId(state, k.fid);
   const guard = k.guard;
-  const watched = guard === 'servant' || guard === 'self' || (guard === 'master' && owner.location === k.area);
+  const watched = (guard === 'servant' && owner.alive) || guard === 'self' || (guard === 'master' && owner.location === k.area);
   k.threat = null; k.guard = undefined;
   if (k.status !== '平穏' || !by?.alive || !by.masterAlive || !owner) return;
   const fx = { factions: [owner.id] };
   if (watched) {
-    if (owner.id === state.playerId) api.log(state, 'narr', fill(KIN.talk.foiled[0], { K: k.name, R: k.rel }), '縁者を守り切った', { ...fx, important: true });
+    k.foiledDay = state.turn; // 翌日、英霊が疎開を口にする（invite.js）
+    if (owner.id === state.playerId) { // 守った様子＋主人公の性格での受け止め（シーンカード・作者 OK 12-16）
+      const how = guard === 'servant' ? `{{S:${owner.id}}}が見張っていると気づき` : `${owner.master.name}がそばにいると気づき`;
+      const card = pickScene(state, 'kinFoiled', KIN_FOILED.CARDS, { personality: owner.master.personality || '標準' }, { who: owner.master.name, kin: k.name, rel: k.rel, how });
+      api.log(state, 'narr', card ? card.text : fill(KIN.talk.foiled[0], { K: k.name, R: k.rel }), '縁者を守り切った', { ...fx, important: true, sit: true, ...(card ? { card: card.id } : {}) });
+    }
     frelAdd(state, owner, by, -10);
     return;
   }
@@ -418,6 +439,7 @@ export function outing(s, f, key, api) {
     else if (hates.length && rng.chance(OUTING.hateHit)) { const x = rng.pick(hates); if (!know.hate.includes(x)) know.hate.push(x); lines.push(fill(`「{h}」の話題を出したら、{T}の表情が曇った。……苦手らしい。`, { ...v, h: x })); gain += OUTING.gain.hate; }
     else { rec.food = food; lines.push(fill(fresh(s, 'eat', OUTING.talk.eat), { ...v, food })); }
   } else lines.push(OUTING.talk.poor[0]);
+  if (own && /酒/.test(rec.food || '')) gain += sakeDrunk(s, f, api); // 酒豪：酒にありついた（153節）
   // 贈り物（所持金に余裕があれば）
   const gp = rng.int(OUTING.giftPrice[0] / 1000, OUTING.giftPrice[1] / 1000) * 1000;
   if (f.money - spent >= gp + 10000) {

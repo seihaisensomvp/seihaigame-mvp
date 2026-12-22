@@ -19,6 +19,8 @@ import { hasArcana } from './arcana.js';
 import { wayOf, wayAffinity, reactLine } from './way.js'; // way.js・vow.js が先にフックを登録する
 import './vow.js';
 import { secondOf } from './dialogue.js';
+import { actIdx, actTurns } from './act.js'; // 物語の背骨（S1）
+import { ACT_RULES } from '../data/act.js';
 
 const fill = (t, v) => String(t).replace(/\{(\w+)\}/g, (m, k) => (v[k] ?? m));
 const meOf = (state) => state.factions.find((f) => f.id === state.playerId);
@@ -91,6 +93,11 @@ function tick(state, f, api, isMe) {
   if (w.broken) { sealBound(state, f, api, isMe); return; }
   // 兆し
   if (w.stage === 0 && w.rift >= R.signAt && before < R.signAt) { w.stage = 1; note(f, '兆し'); if (isMe) line(state, f, '願い・兆し', api); return; }
+  // 試練の幕で、まだ衝突が来ていなければ起こす（物語の背骨 S1。英霊に願いがあり、相性が衝突か、わだかまりの兆しがある時だけ）
+  if (isMe && actIdx(state) === 3 && actTurns(state) >= ACT_RULES.wishAfterTurns && w.stage <= 1 && !w.clashQueued && hasWish(f.servant) && (compatOf(f) === 'conflict' || w.stage >= 1)) {
+    if (!known(f)) { f.wishKnown = true; note(f, '英霊が願いを打ち明けた'); }
+    w.clashQueued = true; queueDecision(state, { kind: 'wishConflict' }); return;
+  }
   // 衝突（主人公は英霊の願いを知っている時。NPCは流儀で選ぶ）
   if (w.stage <= 1 && w.rift >= R.clashAt && !w.clashQueued && (!isMe || known(f))) {
     w.clashQueued = true;

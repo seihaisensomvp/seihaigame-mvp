@@ -9,7 +9,7 @@ import { versionLabel, GAME_NAME, STAGE, FEEDBACK_DEST } from '../data/versions.
 export const APP_VERSION = `${versionLabel()} ${STAGE}`;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const SLOT_LABEL = { auto: 'オートセーブ', 1: 'スロット1', 2: 'スロット2', 3: 'スロット3' };
+const SLOT_LABEL = { auto: 'オートセーブ', prev: 'ひとつ前の続き', 1: 'スロット1', 2: 'スロット2', 3: 'スロット3' };
 
 // 画面で起きたエラーを覚えておく（報告に添える）
 const errors = [];
@@ -27,15 +27,21 @@ function renderSlots() {
   const s = H.getState();
   $('saveSlots').innerHTML = listSlots().map(({ id, info }) => {
     const desc = info ? `${when(info.at)} ／ 第${info.day}日・${esc(info.slot)}${info.over ? '（終結）' : ''}<br>${esc(info.master)}＆${esc(info.servant)} ／ ${esc(info.difficulty)}` : '（空き）';
-    const canSave = id !== 'auto' && s;
+    if (id === 'prev' && !info) return '';
+    const canSave = id !== 'auto' && id !== 'prev' && s;
     return `<div class="save-slot"><span class="sl-name">${SLOT_LABEL[id]}</span><span class="sl-info">${desc}</span><span class="sl-btns">${canSave ? `<button data-save="${id}">セーブ</button>` : ''}${info ? `<button data-load="${id}" class="primary">ロード</button>` : ''}${info && id !== 'auto' ? `<button data-del="${id}" aria-label="${SLOT_LABEL[id]}を消す">消す</button>` : ''}</span></div>`;
   }).join('');
 }
 const msg = (t) => { $('saveMsg').textContent = t; };
 
-export function autoSave() {
-  const s = H?.getState(); if (!s) return;
-  saveTo('auto', s, H.getUi());
+let saveWarned = false; // 保存できない知らせは、続けて何度も出さない
+/** オートセーブ。保存できなければ false（quiet でなければ画面で知らせる） */
+export function autoSave({ quiet = false } = {}) {
+  const s = H?.getState(); if (!s) return true;
+  const r = saveTo('auto', s, H.getUi());
+  if (r.ok) { saveWarned = false; return true; }
+  if (!quiet && !saveWarned) { saveWarned = true; notify(`オートセーブができませんでした（${r.reason}）。このまま遊べますが、ページを閉じると、ここまでの続きは残りません。`); }
+  return false;
 }
 
 async function doSave(slot) {
@@ -59,12 +65,14 @@ async function doLoad(slot) {
 
 /** タイトル画面の「つづきから」用（確認なしでロード）。成功したら true */
 export function loadDirect(slot) {
-  const r = loadFrom(slot); if (!r.ok) return false;
+  const r = loadFrom(slot);
+  if (!r.ok) { notify(`続きを開けませんでした。${r.reason}。セーブした記録は消していません。`); return false; }
   H.onLoad(r);
   if (r.mismatch) notify('ゲームの更新でルールが変わったため、セーブした時と少し違う展開になっている可能性があります。');
   return true;
 }
-export const hasSave = (slot) => !!listSlots().find((x) => x.id === slot)?.info;
+/** タイトルの「つづきから」に出す、保存の中身（第何日・時間帯・主人公） */
+export const saveInfo = (slot) => listSlots().find((x) => x.id === slot)?.info || null;
 
 // ---------- 不具合の報告 ----------
 function reportText() {

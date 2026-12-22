@@ -8,12 +8,14 @@
 // =============================================================
 import { CONTRACT_TALK, DECISION, SUMMON, ORIGIN, OVERSEER, PACT, FACTION_REL, PPD, ENCOUNTER_CHOICE } from '../data/rules.js';
 import { CONTRACT_LINES, DECISION_TEXT, OVERSEER_TALK } from '../data/talk.js';
+import { LONE_PATH } from '../data/lone.js';
 import { inferToneTags, pickTemplate, render } from './dialogue.js';
 import { bondTier, createPact, frelAdd, wishCompat, pactOf } from './bond.js';
 import { threatOf, logAllianceMerits } from './diplomacy.js';
-import { revealIfEndgame } from './overseer.js';
+import { revealIfEndgame, actsDark } from './overseer.js';
 import { labelFor } from './intel.js';
-import { escapeOptions } from './skillcheck.js'; // 技能チェック「逃げる」
+import { escapeOptions } from './skillcheck.js';
+import { actIdx } from './act.js'; // 技能チェック「逃げる」
 
 const P = (state) => state.factions.find((f) => f.id === state.playerId);
 const fById = (state, id) => state.factions.find((f) => f.id === id);
@@ -22,7 +24,7 @@ const fById = (state, id) => state.factions.find((f) => f.id === id);
 const EXTRA = {};
 export function registerChoice(kind, handler) { EXTRA[kind] = handler; }
 /** 他のファイル（drama.js）から差し込む計算（成功率の目安など） */
-export const CHOICE_HOOKS = { ambushOdds: null, afterEncounter: null, disposition: null, extraOptions: null, rewriteChoice: null, afterChoice: null, shapeChoice: null }; // shapeChoice は wish.js（文面と選択肢を整える）。extraOptions・rewriteChoice・afterChoice は way.js（流儀と傾向）
+export const CHOICE_HOOKS = { ambushOdds: null, afterEncounter: null, disposition: null, extraOptions: null, rewriteChoice: null, afterChoice: null, shapeChoice: null, beforeDecision: null }; // beforeDecision は engine.js（飛ばした時間帯のまとまりを先に置く・S4-A）。 shapeChoice は wish.js（文面と選択肢を整える）。extraOptions・rewriteChoice・afterChoice は way.js（流儀と傾向）
 
 /** 選択を順番待ちに積む（同じ種類・対象の重複は積まない） */
 export function queueDecision(state, d) {
@@ -93,7 +95,7 @@ export function scanDecisions(state, api) {
   }
   // 英霊を失った：教会に保護を求めるか
   if (!me.alive && me.masterAlive && !me.retired && !me.merged && me.loneSince !== undefined && me.loneSince !== null
-    && state.phaseIndex - me.loneSince >= DECISION.lonePromptPhases && !F[`lone_${me.loneSince}`]) {
+    && (me.lostServant ? state.slotIdx === 0 : state.phaseIndex - me.loneSince >= DECISION.lonePromptPhases) && !F[`lone_${me.loneSince}`]) {
     F[`lone_${me.loneSince}`] = true; queueDecision(state, { kind: 'lonePath' });
   }
   // 残りわずか：最後の局面をどう迎えるか
@@ -102,24 +104,33 @@ export function scanDecisions(state, api) {
   // 監督役への疑念
   const o = state.overseer;
   if (o && !F.overseer && me.masterAlive && (o.suspicion[me.id] || 0) >= OVERSEER.suspicion.threshold) { F.overseer = true; queueDecision(state, { kind: 'overseerSuspicion' }); }
+  // 黙って見続けた：試練の幕（第三幕）に入り、2日たったら「確信」としてもう一度（一度だけ）
+  if (o && o.silentAt != null && !F.overseerSure && me.masterAlive && !o.revealed && actIdx(state) >= 3 && state.phaseIndex - o.silentAt >= OVERSEER.sureAfterDays * PPD) {
+    F.overseerSure = true;
+    if (actsDark(o)) queueDecision(state, { kind: 'overseerSuspicion', sure: true }); // 「確信」は黒い監督役の時だけ
+    else { o.silentCleared = true; api.log(state, 'overseer', render(DECISION_TEXT.silentClear, { O: o.name }), '黙って見続けた：監督役は公正だった（疑いが晴れた）', { factions: [me.id] }); }
+  }
 }
 
 /** 順番待ちから1つ取り出して提示 */
 export function activateDecision(state, api) {
   if (state.pendingDecision) return;
-  if (state.over && !['grailEnd', 'servantEpilogue'].includes(state.decQueue?.[0]?.kind)) return; // 終結後は聖杯の選択と英霊のエピローグだけ
+  if (state.over && !['grailEnd', 'servantEpilogue', 'ovGrail'].includes(state.decQueue?.[0]?.kind)) return; // 終結後は聖杯の選択と英霊のエピローグだけ
   const me = P(state);
   while (state.decQueue?.length) {
     const d = state.decQueue.shift();
     const built = build(state, d, me);
     if (!built) continue;
-    if (CHOICE_HOOKS.extraOptions) { const ex = CHOICE_HOOKS.extraOptions(state, { ...d, ...built }, me); if (ex?.length) built.options = [...built.options, ...ex]; } // 決断の傾向で増える選択肢
-    CHOICE_HOOKS.shapeChoice?.(state, built, d, me); // 願いの衝突（wish.js）
+    if (CHOICE_HOOKS.extraOptions && !d.last) { const ex = CHOICE_HOOKS.extraOptions(state, { ...d, ...built }, me); if (ex?.length) built.options = [...built.options, ...ex]; } // 決断の傾向で増える選択肢
+    if (!d.last) CHOICE_HOOKS.shapeChoice?.(state, built, d, me); // 願いの衝突（wish.js）
+    { const rc = CHOICE_HOOKS.recall?.(state, d); if (rc && built.text) built.text = `${built.text}\n${rc}`; } // 物語の糸：前の出来事を呼び戻す（語り部 段階4）
+    if (built.told) { built.text = `${built.text}${built.told}`; delete built.told; } // 遭遇の場面の書き換え（meet.js）の後に、告発への一言を足す
+    CHOICE_HOOKS.beforeDecision?.(state);
     state.decSeq = (state.decSeq || 0) + 1;
     state.pendingDecision = { id: `D${state.decSeq}`, ...d, ...built };
-    const label = d.kind === 'encounter' ? '【遭遇】' : EXTRA[d.kind] ? '【選択】' : '【重大な選択】';
+    const label = ['encounter', 'meet3'].includes(d.kind) ? '【遭遇】' : EXTRA[d.kind] ? '【選択】' : '【重大な選択】';
     state.pendingDecision.label = label.slice(1, -1);
-    api.log(state, 'decision', `${label}${built.title}`, built.text, { factions: [state.playerId], decisionId: state.pendingDecision.id, choiceKind: d.kind });
+    api.log(state, 'decision', `${label}${built.title}`, built.text, { factions: [state.playerId], decisionId: state.pendingDecision.id, choiceKind: d.kind, ...(['encounter', 'meet3', 'talk3'].includes(d.kind) && built.text ? { scene: built.text } : {}) }); // 遭遇の場面の入り（選択の画面の文）をログにも（作者 12-15：場面の入りが無い）
     if (d.kind === 'encounter' && built.options.some((o) => String(o.key).startsWith('skill:')) && !(state.hints ||= {}).skillEscape) { state.hints.skillEscape = true; api.log(state, 'narr', `――${me.master.name}の技能が、退き方を増やした。「確実」なら必ず逃れられる。`, '技能を使った退き方（MASTER_TEXT_DRAFT H）', { factions: [state.playerId] }); } // 一度だけの案内
     return;
   }
@@ -135,6 +146,10 @@ function build(state, d, me) {
       const foes = d.foes.map((id) => fById(state, id)).filter((f) => f?.alive && f.location === me.location);
       if (!foes.length) return null;
       const name = (t) => labelFor(state, me.id, t);
+      if (d.last) { // 最後の二騎：約束の夜は、避ける・話すを選べない（作者 12-22）
+        const t = foes[0]; const odds = CHOICE_HOOKS.odds && t.masterAlive ? ` ／ ${CHOICE_HOOKS.odds(state, me, t)}` : '';
+        return { title: '最後の決着', text: `残るのは、${name(t)}だけ。どちらかが倒れるまで、この戦いは終わらない。`, options: [{ key: `fight:${t.id}`, label: `${name(t)}と決着をつける`, desc: `撤退なし${odds}` }] };
+      }
       const canAmbush = me.sc.combat.presence >= ENCOUNTER_CHOICE.ambushReq.presence || me.master.prof.ambush >= ENCOUNTER_CHOICE.ambushReq.ambushProf;
       const opts = [];
       // 相手の態度（敵対的／中立的／友好的）で、選べることが変わる
@@ -148,13 +163,14 @@ function build(state, d, me) {
           continue;
         }
         const dp = disp(t); const tag = `【${DL[dp]}】`;
+        const odds = CHOICE_HOOKS.odds ? ` ／ ${CHOICE_HOOKS.odds(state, me, t)}` : ''; // 勝てる見込みは、選択の画面にだけ出す（ログには流さない・作者 OK 12-16）
         const ambush = canAmbush ? { key: `ambush:${t.id}`, label: `${tag}${name(t)}に${dp === '友好' ? '不意を突いて襲いかかる' : '奇襲を仕掛ける'}`, desc: `先手を取り、最初の一撃が重くなる${dp === '友好' ? '（信頼を裏切る。友好度が大きく下がる）' : ''} ／ 奇襲の成否：${CHOICE_HOOKS.ambushOdds ? CHOICE_HOOKS.ambushOdds(state, me, t) : '?'}` } : null;
         const duel = !me.split && !t.split && t.masterAlive && t.activity === '戦争' ? { key: `master:${t.id}`, label: `${tag}${t.master.name}にマスター戦を挑む`, desc: '英霊同士が牽制し合う間に、マスター同士で決着をつける（自分の生命を賭ける）' } : null;
         if (dp === '敵対') {
-          opts.push({ key: `fight:${t.id}`, label: `${tag}${name(t)}を迎え撃つ`, desc: `相手は殺気立っている。話し合いの余地はない ／ マスター：${t.master.name}` });
+          opts.push({ key: `fight:${t.id}`, label: `${tag}${name(t)}を迎え撃つ`, desc: `相手は殺気立っている。話し合いの余地はない ／ マスター：${t.master.name}${odds}` });
           if (ambush) opts.push(ambush); if (duel) opts.push(duel);
         } else if (dp === '中立') {
-          opts.push({ key: `fight:${t.id}`, label: `${tag}${name(t)}に戦いを挑む`, desc: `マスター：${t.master.name}` });
+          opts.push({ key: `fight:${t.id}`, label: `${tag}${name(t)}に戦いを挑む`, desc: `マスター：${t.master.name}${odds}` });
           if (ambush) opts.push(ambush);
           opts.push({ key: `probe:${t.id}`, label: `${tag}牽制して手の内を探る`, desc: '刃は交えず、睨み合って手がかりを得る（相手にも少し見られる）' });
           opts.push({ key: `talk:${t.id}`, label: `${tag}${t.master.name}と話し合う`, desc: '交渉を試みる（相手の友好度次第）' });
@@ -168,8 +184,12 @@ function build(state, d, me) {
       }
       opts.push({ key: 'avoid', label: '接触を避けて離れる', desc: '素早さ次第で逃げ切れる。失敗すると追いつかれる' });
       opts.push(...escapeOptions(state, me, foes.filter((t) => t.masterAlive || t.alive), name)); // 技能を使った退き方（2つまで。SKILLCHECK_DRAFT 第5節）
-      opts.push({ key: 'watch', label: '様子を見る', desc: '成り行きに任せる（いつも通りの判定）' });
-      return { title: `${state.map.byId[me.location].name}に敵の気配`, text: `${foes.map((t) => (t.masterAlive ? `${name(t)}（${t.master.name}・${DL[disp(t)]}）` : `${name(t)}（主を失ったはぐれ）`)).join('、')}が同じ場所にいる。どうする？`, options: opts };
+      opts.push({ key: 'watch', label: '成り行きに任せる', desc: 'こちらからは動かない（いつも通りの判定）' });
+      // 告発の後、遭遇した相手のマスターが一度だけ触れる（OVERSEER_DRAFT 2-3 の5）
+      const ov = state.overseer; const teller = ov?.accused && !ov.accuseMentioned && foes.find((t) => t.masterAlive && !t.retired);
+      let told = '';
+      if (teller) { ov.accuseMentioned = true; told = `\n${teller.master.name}：${ov.accuseRight ? DECISION_TEXT.accuseMeetRight : DECISION_TEXT.accuseMeetWrong}`; }
+      return { title: `${state.map.byId[me.location].name}に敵の気配`, text: `${foes.map((t) => (t.masterAlive ? `${name(t)}（${t.master.name}・${DL[disp(t)]}）` : `${name(t)}（主を失ったはぐれ）`)).join('、')}が同じ場所にいる。どうする？`, options: opts, told };
     }
     case 'summonTalk': {
       if (!me?.alive || !me.masterAlive) return null;
@@ -189,13 +209,17 @@ function build(state, d, me) {
     }
     case 'lonePath':
       if (me.alive || !me.masterAlive || me.retired) return null;
+      if (me.lostServant) { // 失った翌朝（作者 OK 12-22）
+        const k = me.seals >= ORIGIN.recontract.needSeals ? 'seals' : 'noSeals';
+        return { title: LONE_PATH.title, text: LONE_PATH[k].replace(/\{Am\}/g, me.master.name).replace(/\{A\}/g, `{{S:${me.id}}}`), options: [{ key: 'retire', ...LONE_PATH.retire }, { key: 'keep', label: LONE_PATH.keep.label, desc: LONE_PATH.keep[k] }] };
+      }
       return { title: '英霊を失って', text: '英霊を失ってから時間が経った。教会に保護を求めて戦いから降りるか、それとも再契約の機会を探し続けるか。', options: [{ key: 'retire', label: '教会に保護を求める', desc: '聖杯戦争から退場する（以後は観戦）' }, { key: 'keep', label: '探し続ける', desc: 'はぐれサーヴァントを待つ' }] };
     case 'bondCrisis':
       if (!me?.alive || !me.masterAlive) return null;
       return { title: '主従の危機', text: `${me.servant.class}との関係は「${d.tier}」まで冷え込んだ。このままでは命令を聞かなくなる。`, options: [
         ...(me.seals > 0 ? [{ key: 'seal', label: '令呪で従わせる', desc: '令呪1画。しばらく不服従は起きないが、絆はさらに下がる' }] : []),
         { key: 'talk', label: '腹を割って話す', desc: `成功すれば絆が大きく回復（成功率${Math.round(DECISION.talkSuccess * 100)}%）` },
-        { key: 'leave', label: '放っておく', desc: '何もしない' }] };
+        { key: 'leave', label: '放っておく', desc: DECISION_TEXT.bondCrisisLeaveDesc }] };
     case 'wishConflict':
       return { title: '願いの衝突', text: `${me.servant.class}の願いと、${me.master.name}の願いは両立しない。聖杯を手にした時、どちらを優先する？`, options: [{ key: 'yield', label: '英霊の願いを優先すると約束する', desc: '絆が大きく上がる' }, { key: 'keep', label: '自分の願いは譲らない', desc: '絆が下がる' }, { key: 'hold', label: '答えを保留する', desc: '何もしない' }] };
     case 'rival': {
@@ -213,10 +237,10 @@ function build(state, d, me) {
     }
     case 'overseerSuspicion':
       if (!me?.masterAlive) return null;
-      return { title: '監督役への疑念', text: `監督役${o.name}の振る舞いは、中立とは思えない。どうする？`, options: [
-        { key: 'accuse', label: '他の陣営に告発する', desc: '他陣営との友好度が上がるが、監督役に睨まれるかもしれない' },
+      return { title: d.sure ? DECISION_TEXT.sureTitle : '監督役への疑念', text: d.sure ? render(DECISION_TEXT.sureText, { O: o.name }) : `監督役${o.name}の振る舞いは、中立とは思えない。どうする？`, options: [
+        { key: 'accuse', label: '他の陣営に告発する', desc: d.sure ? DECISION_TEXT.sureAccuseDesc : DECISION_TEXT.accuseDesc },
         { key: 'deal', label: '監督役と取引する', desc: '情報を得られる。英霊によっては嫌がる' },
-        { key: 'silent', label: '黙っておく', desc: '何もしない' }] };
+        { key: 'silent', label: '黙っておく', desc: d.sure ? '何もしない（もう問われない）' : DECISION_TEXT.silentDesc }] };
     default: return null;
   }
 }
@@ -228,7 +252,8 @@ export function resolveDecision(state, key, api) {
   const me = P(state);
   const { rng } = state;
   const opt = d.options.find((x) => x.key === key);
-  api.log(state, 'decided', `▶ ${opt?.label || key}`, d.title, { factions: [state.playerId] });
+  api.log(state, 'decided', `▶ ${opt?.label || key}`, d.title, { factions: [state.playerId], dk: d.kind }); // dk：要点で読むでは、遭遇の選択だけ残す（進行の帯を減らす・作者 OK 12-16）
+  CHOICE_HOOKS.respond?.(state, d, key, api); // 語り部 段階3：応答（narrator.js・作者 OK 12-16）
   const vars = { ...api.varsOf(state, me, null, state.map.byId[me.location]), m1st: me.master.tone.firstPerson, O: state.overseer?.name };
   const fx = { factions: [me.id] };
   const origKey = key;
@@ -259,6 +284,7 @@ export function resolveDecision(state, key, api) {
     }
     case 'lonePath':
       if (key === 'retire') { me.retired = true; api.emit(state, OVERSEER_TALK.protect, {}, { O: state.overseer?.name || '監督役', Am: me.master.name }, 'overseer', '退場（教会の保護下へ）', fx); }
+      else if (me.lostServant) api.log(state, 'narr', (LONE_PATH.after[me.master.personality] || LONE_PATH.after.標準).replace(/\{Am\}/g, me.master.name), 'まだ降りない', { ...fx, keep: true });
       break;
     case 'bondCrisis':
       if (key === 'seal' && me.seals > 0) { me.seals--; api.sealMana(state, me); me.obeyUntil = state.phaseIndex + CONTRACT_TALK.sealObeyPhases; api.emit(state, DECISION_TEXT.bondCrisisSeal, {}, vars, 'narr', '令呪−1・しばらく不服従なし', fx); api.bondChange(state, me, -5, '令呪で従わせた', api); }
@@ -266,6 +292,7 @@ export function resolveDecision(state, key, api) {
         if (rng.chance(DECISION.talkSuccess)) { api.emit(state, DECISION_TEXT.bondCrisisTalkOk, {}, vars, 'narr', '', fx); api.bondChange(state, me, 15, '腹を割って話した', api); }
         else { api.emit(state, DECISION_TEXT.bondCrisisTalkNg, {}, vars, 'narr', '', fx); api.bondChange(state, me, -3, '言葉が届かなかった', api); }
       }
+      if (key === 'leave') api.log(state, 'narr', render(DECISION_TEXT.bondCrisisLeave, vars), '放っておいた（さらに冷えれば、また問われる）', fx);
       break;
     case 'wishConflict':
       if (key === 'yield') { api.emit(state, DECISION_TEXT.wishYield, {}, vars, 'narr', '', fx); api.bondChange(state, me, 12, '英霊の願いを優先すると約束した', api); me.promisedWish = true; }
@@ -291,16 +318,29 @@ export function resolveDecision(state, key, api) {
     case 'overseerSuspicion': {
       const o = state.overseer;
       if (key === 'accuse') {
-        o.accused = true;
-        api.emit(state, DECISION_TEXT.accuse, {}, vars, 'narr', '他陣営との友好度+6', fx);
-        for (const x of state.factions) if (x !== me && x.alive && x.masterAlive && !x.hidden) frelAdd(state, x, me, 6);
-        if (o.pattern !== '中立') {
+        // 告発の作り直し（OVERSEER_DRAFT 2-2）：当たれば暗躍が止まる・外れれば信用を失う。どちらでも教会の扉は閉ざされる
+        const right = actsDark(o); // 裏の顔があっても、今回動いていなければ証拠はない（誤った告発）
+        o.accused = true; o.accuseRight = right; o.churchClosed = true;
+        const gain = right ? (d.sure ? OVERSEER.sureAccuseFrel : 6) : OVERSEER.wrongAccuseFrel; // 黙って見続けた後の告発は、証拠が確か
+        api.emit(state, DECISION_TEXT.accuse, {}, vars, 'narr', `他陣営との友好度${gain > 0 ? '+' : ''}${gain}${d.sure ? '（確かな証拠）' : ''}`, fx);
+        for (const x of state.factions) if (x !== me && x.alive && x.masterAlive && !x.hidden) frelAdd(state, x, me, gain);
+        if (right) {
+          o.exposedByAccuse = true; // 偏った討伐令・情報の横流し・令呪の回収が止まる
+          api.log(state, 'overseer', render(DECISION_TEXT.accuseClosed, vars), '監督役の暗躍が止まった・教会の扉が閉ざされた（「監督役に会いに行く」が使えない）', fx);
+          if (o.bounty?.unfair && o.bounty.target !== me.id) { const bt = fById(state, o.bounty.target); api.log(state, 'overseer', render(DECISION_TEXT.accuseBountyDrop, { A: bt?.servant.class || '' }), '不審な討伐令の取り下げ', {}); o.bounty = null; o.bountyEnded = state.phaseIndex; }
           o.forceReveal = !!o.hiddenFid; // 隠れた陣営がいれば、追い詰められて正体を現す
           if (!revealIfEndgame(state, api) && !o.bounty && rng.chance(0.5)) {
             o.bounty = { target: me.id, until: state.phaseIndex + OVERSEER.bountyTurns * PPD, unfair: true };
             api.emit(state, OVERSEER_TALK.bounty, {}, { O: o.name, T: o.title || '', A: me.servant.class, Am: me.master.name }, 'overseer', '報復の討伐令（主人公が標的）', {});
           }
-        } else api.log(state, 'narr', '……監督役の潔白は、やがて明らかになるだろう。', '監督役は中立だった', fx);
+        } else {
+          api.log(state, 'narr', render(DECISION_TEXT.accuseWrong, vars), `誤った告発（監督役は公正だった）：他陣営との友好度${OVERSEER.wrongAccuseFrel}`, fx);
+          api.log(state, 'overseer', render(DECISION_TEXT.accuseWrongClosed, vars), '教会の扉が閉ざされた（「監督役に会いに行く」が使えない）', fx);
+        }
+      }
+      if (key === 'silent') {
+        if (!d.sure) o.silentAt = state.phaseIndex;
+        api.log(state, 'narr', render(d.sure ? DECISION_TEXT.silentAgain : DECISION_TEXT.silentDone, vars), d.sure ? '黙っておく（もう問われない）' : '黙って見続ける（試練の幕で、もう一度問われる）', fx);
       }
       if (key === 'deal') {
         o.dealt = true; o.favored = me.id;

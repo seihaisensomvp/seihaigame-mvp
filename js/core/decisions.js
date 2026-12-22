@@ -11,13 +11,14 @@
 import { sealSpeech } from '../data/miseba.js';
 import * as RL from './ruler.js';
 import { DECISION_RULES as DR, SEAL_ORDERS, GRAIL, ROLES, OVERSEER, PACT, FACTION_REL, POLICIES, PPD, LEYLINE, COMBAT, BOND, ACTIVITY } from '../data/rules.js';
-import { DECISION_TALK, GRAIL_TALK, OVERSEER_TALK } from '../data/talk.js';
+import { DECISION_TALK, DECISION_TEXT, GRAIL_TALK, OVERSEER_TALK } from '../data/talk.js';
 import { bondTier, frelAdd, frelGet, pactOf, pairKey, parseAlign, isProud, thinkingOf } from './bond.js';
 import { inferToneTags, render } from './dialogue.js';
 import { hasDailyLife } from './life.js';
 import { threatOf } from './diplomacy.js';
 import { registerChoice, queueDecision, activateDecision } from './choices.js';
 import { shortestPath } from './mapgen.js';
+import { canNpSnipe, SK155 } from './skillFx.js';
 import { classMod, classProfileText } from './classes.js';
 import { labelFor } from './intel.js';
 import { artSeenOf } from './arts.js';
@@ -37,15 +38,27 @@ export function registerDecision(def, before = null) {
   const i = before ? DEFS.findIndex((d) => d.key === before) : -1;
   if (i >= 0) DEFS.splice(i, 0, def); else DEFS.push(def);
 }
+/** まとめた決断（prep.js）：中の決断 → まとめた決断の名前。中の決断は一覧に並ばず、まとめた決断の中から選ぶ */
+export const DEC_GROUP = {};
+export const groupOf = (key) => DEC_GROUP[key] || null;
+/** 中の決断を、今選べるか（条件・一時的に止める理由・時間の予約）。{ ok, reason, hidden } */
+export function memberStatus(state, f, key) {
+  const d = DEFS.find((x) => x.key === key); if (!d) return { ok: false, hidden: true };
+  let c = d.cond(state, f) || { ok: false };
+  if (c.ok) { const g = guardReason(state, f, d); if (g) c = { ok: false, reason: g }; }
+  if (c.ok && TIME_DECISIONS.has(key)) { const r = reserved(state, f, key); if (r) c = { ok: false, reason: r }; }
+  return c;
+}
+export const defOf = (key) => DEFS.find((x) => x.key === key) || null;
 /** 既存の選択に、他のファイルから選択肢を足すためのフック */
 /** 決断を状況で一時的に止めるフック（例：英霊が潜入中）。(state, f, def) → 止める理由の文字列 か null */
 export const DEC_GUARDS = [];
 const guardReason = (state, f, d) => { for (const g of DEC_GUARDS) { const r = g(state, f, d); if (r) return r; } return null; };
-export const HOOKS = { overseerOptions: null, overseerResolve: null, afterTrain: null, growthRoom: null, afterDecision: null }; // afterDecision は way.js（流儀と傾向）
+export const HOOKS = { overseerOptions: null, overseerResolve: null, afterTrain: null, growthRoom: null, afterDecision: null, afterWorkshop: null }; // afterWorkshop は drama.js（陣地の大展開） // afterDecision は way.js（流儀と傾向）
 /** 今の英霊に師事しているか（再契約で英霊が替わると、師弟関係もリセット） */
 export const isDisciple = (f) => f.discipleOf && f.discipleOf === f.servant.id;
 /** 時間を使う決断（実行すると、次の時間帯はその行動に費やす）。それ以外はすぐ終わる */
-export const TIME_DECISIONS = new Set(['眠る', 'サーヴァントと修行する', '英霊に師事する', '魔術工房を構える', '陣地を作成する', '陣地を強化する', '罠を仕掛ける', '狙撃する', '暗殺を試みる', '魂喰い', '監督役に会いに行く', '会いに行く', '監督役を暗殺する']);
+export const TIME_DECISIONS = new Set(['眠る', 'サーヴァントと修行する', '英霊に師事する', '魔術工房を構える', '陣地を作成する', '陣地を強化する', '罠を仕掛ける', '狙撃する', '宝具で狙撃する', '暗殺を試みる', '魂喰い', '監督役に会いに行く', '会いに行く', '監督役を暗殺する']);
 const SLOT_NAME = (s) => `次の時間帯（${['朝', '昼', '夕', '夜'][s.slotIdx || 0]}）`;
 const nextSlotIndex = (s) => (s.turn - 1) * PPD + (s.slotIdx || 0);
 /** 次の時間帯に、もう行動の予約が入っているか（入っていれば理由の文） */
@@ -77,12 +90,7 @@ export function isSpecialPolicyAllowed(state, f, policy) {
 // ---------- 決断の定義 ----------
 // cond は { ok, reason }。sealed=true は「封印中（条件はあるが今は使えない）」
 const DEFS = [
-  { key: '仕事を休む', cat: '生活', desc: '日常生活（仕事・学校）を休み、聖杯戦争に専念する。戦い好きの英霊は喜ぶ',
-    cond: (s, f) => (hasDailyLife(f.master) && !f.dailyOff ? { ok: true } : { ok: false, reason: '日常生活がない／すでに休んでいる' }),
-    run: (s, f, api) => { f.dailyOff = true; api.emit(s, DECISION_TALK.quitWork, {}, vars(s, f, api), 'decision-done', '日常生活：休止', { factions: [f.id] }); } },
-  { key: '日常に戻る', cat: '生活', desc: '仕事・学校に戻る。目立たなくなるが、戦いはおろそかになる',
-    cond: (s, f) => (hasDailyLife(f.master) && f.dailyOff ? { ok: true } : { ok: false, reason: '休んでいない' }),
-    run: (s, f, api) => { f.dailyOff = false; api.emit(s, DECISION_TALK.backToWork, {}, vars(s, f, api), 'decision-done', '日常生活：再開', { factions: [f.id] }); } },
+  // 「仕事を休む」「日常に戻る」は自動に（Ver.0.50.0・stance.js 日常の構えと転機）
   { key: '拠点を移す', cat: '戦略', desc: '今いるエリアを新しい拠点にする（霊地なら魔力回復が上がる）',
     cond: (s, f) => (f.alive && f.location !== f.home && !visibleEnemies(s, f).some((o) => o.location === f.location) ? { ok: true } : { ok: false, reason: '拠点の外で、敵のいない場所にいる時だけ' }),
     run: (s, f, api) => { f.home = f.location; f.workshop = false; f.fort = 0; api.emit(s, DECISION_TALK.moveHome, {}, vars(s, f, api), 'decision-done', `拠点：${s.map.byId[f.home].name}（${s.map.byId[f.home].leyline}）`, { factions: [f.id] }); } },
@@ -107,6 +115,7 @@ const DEFS = [
       api.log(s, 'growth', `【修行：${R.key}】英霊の攻撃 +${Math.round(before * 100)}% → +${Math.round(f.trainBonus * 100)}%`, '', { factions: [f.id], lines: [R.text, isDisciple(f) ? '師事している：英霊の伸びとマスターの成長が大きい' : '師事していない：マスターの成長は控えめ'].filter(Boolean) });
       api.bondChange(s, f, R.mul >= 1 ? 4 : 2, '共に修行した', api);
       if (HOOKS.afterTrain) HOOKS.afterTrain(s, f, api, R.mul * R.ms);
+      HOOKS.trainScene?.(s, f); // 稽古の終わりの場面（S4-B）
     } },
   { key: '陣地を作成する', cat: '特殊', desc: '拠点に結界と罠の陣地を築く。拠点での防御×1.25、魔力回復+3（キャスター／陣地作成スキル）',
     cond: (s, f) => {
@@ -115,7 +124,7 @@ const DEFS = [
       if (f.location !== f.home) return { ok: false, reason: '拠点にいる時だけ' };
       return { ok: true };
     },
-    run: (s, f, api) => { f.workshop = true; f.fort = Math.max(1, f.fort || 0); api.emit(s, DECISION_TALK.workshop, {}, vars(s, f, api), 'decision-done', '陣地：拠点の防御×1.25・魔力回復+3', { factions: [f.id] }); } },
+    run: (s, f, api) => { f.workshop = true; f.fort = Math.max(1, f.fort || 0); api.emit(s, DECISION_TALK.workshop, {}, vars(s, f, api), 'decision-done', '陣地：拠点の防御×1.25・魔力回復+3', { factions: [f.id] }); HOOKS.afterWorkshop?.(s, f, api); } },
   { key: '罠を仕掛ける', cat: '特殊', desc: '今いるエリアに罠を仕掛ける。次に踏み込んだ敵に奇襲とダメージ（策謀B以上／傭兵）',
     cond: (s, f) => {
       if (!(f.master.prof.scheme >= 4 || f.master.role === '傭兵' || f.master.sheet?.perks?.工作 >= 3 || HOOKS.canSabotage?.(f))) return { ok: false, hidden: true }; // 破壊工作の英霊も仕掛けられる
@@ -132,9 +141,21 @@ const DEFS = [
     },
     choose: (s, f) => snipeTargets(s, f).map((t) => ({ key: t.id, label: `${labelOf(s, f, t)}を狙う`, desc: `距離${(shortestPath(s.map, f.location, t.location) || []).length - 1}` })),
     run: (s, f, api, tid) => snipe(s, f, s.factions.find((x) => x.id === tid), api) },
+  { key: '宝具で狙撃する', cat: '特殊', desc: '宝具の一矢で、3マス以内の敵英霊を狙い撃つ（必中・1日1回・宝具の魔力）。威力は大きいが、宝具を見られる',
+    cond: (s, f) => {
+      if (!canNpSnipe(f)) return { ok: false, hidden: true };
+      if (!f.alive || f.sHp < f.sMaxHp * 0.3) return { ok: false, reason: '霊基が弱っている' };
+      if (f._npSnipeDay === s.turn) return { ok: false, reason: '今日はもう放った（1日1回）' };
+      if (f.mana < f.sc.mana.costs.np) return { ok: false, reason: '魔力が足りない' };
+      if (!snipeTargets(s, f, SK155.npSnipeRange).length) return { ok: false, reason: '射程内（3マス）に、居場所の分かる敵がいない' };
+      return { ok: true };
+    },
+    choose: (s, f) => snipeTargets(s, f, SK155.npSnipeRange).map((t) => ({ key: t.id, label: `${labelOf(s, f, t)}を狙う`, desc: `距離${(shortestPath(s.map, f.location, t.location) || []).length - 1}` })),
+    run: (s, f, api, tid) => npSnipe(s, f, s.factions.find((x) => x.id === tid), api) },
   { key: '暗殺を試みる', cat: '特殊', desc: '隣接または同じエリアの敵マスターを暗殺する（アサシン／気配遮断）。成功すれば相手の英霊ははぐれになる',
     cond: (s, f) => {
       if (!(f.servant.class === 'アサシン' || hasSkill(f.servant, '気配遮断'))) return { ok: false, hidden: true };
+      if (!f.alive) return { ok: false, reason: '英霊がいない' }; // 消えた英霊には頼めない（総点検 12-22）
       if (isGood(f.servant) && isProud(f.servant)) return { ok: false, sealed: true, reason: 'この英霊は暗殺を拒む' };
       if (!assassinTargets(s, f).length) return { ok: false, reason: '近くに狙えるマスターがいない' };
       return { ok: true };
@@ -157,7 +178,7 @@ const DEFS = [
       RL.addViolation(s, f, '魂喰い', api); // ルーラーの裁定
     } },
   { key: '監督役に会いに行く', cat: '監督役', desc: '教会を訪ね、監督役と話す（情報を買う・聖杯について尋ねる・討伐令を申請する・保護を求める）',
-    cond: (s, f) => (s.overseer && !s.overseer.dead && f.masterAlive && !s.overseer.revealed ? { ok: true } : { ok: false, reason: s.overseer?.revealed ? '監督役はもう敵だ' : '会えない' }),
+    cond: (s, f) => (s.overseer?.churchClosed && !s.overseer.dead && !s.overseer.revealed ? { ok: false, reason: DECISION_TEXT.churchClosed } : s.overseer && !s.overseer.dead && f.masterAlive && !s.overseer.revealed ? { ok: true } : { ok: false, reason: s.overseer?.revealed ? '監督役はもう敵だ' : '会えない' }),
     run: (s, f, api) => { api.emit(s, DECISION_TALK.overseerVisit, {}, { ...vars(s, f, api), O: s.overseer.name }, 'decision-done', '', { factions: [f.id] }); queueDecision(s, { kind: 'overseerVisit' }); activateDecision(s, api); } },
   { key: '令呪を使う', cat: '令呪', desc: '令呪で英霊に命じる（強化・回復・魔力供給・転移・宝具解放・服従・真名・自害）',
     cond: (s, f) => (f.seals > 0 && f.alive && f.masterAlive ? { ok: true } : { ok: false, reason: '令呪がない／英霊がいない' }),
@@ -183,7 +204,7 @@ const DEFS = [
     run: (s, f, api) => {
       api.emit(s, DECISION_TALK.quitWar, {}, vars(s, f, api), 'decision-done', '聖杯戦争から退場', { factions: [f.id] });
       if (f.alive) { f.masterAlive = false; api.becomeStray(s, f); }
-      f.retired = true; f.seals = 0;
+      f.retired = true; // 残りの令呪は、監督役が預かる（overseer.js）
     } },
 ];
 
@@ -196,8 +217,8 @@ export function decisionStatus(state) {
     if (c.ok) { const g = guardReason(state, f, d); if (g) c = { ok: false, reason: g }; }
     const time = TIME_DECISIONS.has(d.key);
     if (c.ok && time) { const r = reserved(state, f, d.key); if (r) c = { ok: false, reason: r }; } // 行動の予約が入っている時は、時間を使う決断を選べない
-    return { key: d.key, cat: d.cat, desc: typeof d.desc === 'function' ? d.desc(state, f) : d.desc, time, available: !!c.ok, reason: c.reason || '', sealed: !!c.sealed, hidden: !!c.hidden && !state.decUnlocked[d.key], unlocked: !!state.decUnlocked[d.key], needsTarget: !!d.choose };
-  }).filter((x) => !x.hidden);
+    return { key: d.key, cat: d.cat, desc: typeof d.desc === 'function' ? d.desc(state, f) : d.desc, ...(d.ask ? { ask: d.ask } : {}), time, available: !!c.ok, reason: c.reason || '', sealed: !!c.sealed, hidden: !!c.hidden && !state.decUnlocked[d.key], unlocked: !!state.decUnlocked[d.key], needsTarget: !!d.choose };
+  }).filter((x) => !x.hidden && !DEC_GROUP[x.key]); // まとめた決断の中のものは並べない
 }
 /** 新しく条件を満たした決断を解禁し、特別なログで知らせる */
 export function unlockDecisions(state, api) {
@@ -210,6 +231,7 @@ export function unlockDecisions(state, api) {
     const c = d.cond(state, f) || {};
     if (!c.ok) continue;
     state.decUnlocked[d.key] = true;
+    if (DEC_GROUP[d.key]) continue; // まとめた決断の中のもの：知らせはまとめた決断の名前で
     if (opening) { first.push(d); continue; }
     api.log(state, 'unlock', render(DECISION_TALK.unlock[0].t, { label: `${d.key}${TIME_DECISIONS.has(d.key) ? '［時間を使う］' : '［時間を使わない］'}`, desc: typeof d.desc === 'function' ? d.desc(state, f) : d.desc }), `決断「${d.key}」（${d.cat}）`, { factions: [f.id] });
   }
@@ -217,7 +239,13 @@ export function unlockDecisions(state, api) {
   else if (first.length) api.log(state, 'unlock', render(DECISION_TALK.unlockOpening[0].t, { n: first.length, names: first.map((d) => d.key).join('・') }), `開幕で使えるようになった決断 ${first.length}件`, { factions: [f.id] });
 }
 /** 決断の実行（画面の確認ウインドウで「実行する」を押したら呼ぶ）。target は対象の陣営ID */
-export function executeDecision(state, key, target, api) {
+export function executeDecision(state, key, target, api, via = null) {
+  // まとめた決断：選んだ「中の決断::その対象」を、中の決断として実行する
+  if (DEFS.find((x) => x.key === key)?.members && target) {
+    const i = String(target).indexOf('::'); const m = i < 0 ? String(target) : String(target).slice(0, i); const sub = i < 0 ? '' : String(target).slice(i + 2);
+    if (DEC_GROUP[m] === key) return executeDecision(state, m, sub || undefined, api, key);
+    return { ok: false, reason: '不明な決断' };
+  }
   const f = me(state); const d = DEFS.find((x) => x.key === key);
   if (!f || !d) return { ok: false, reason: '不明な決断' };
   const c = d.cond(state, f);
@@ -226,7 +254,8 @@ export function executeDecision(state, key, target, api) {
   if (d.choose && !target) return { ok: false, reason: '対象を選んでください', choices: d.choose(state, f) };
   const time = TIME_DECISIONS.has(key);
   if (time) { const r = reserved(state, f, key); if (r) return { ok: false, reason: r }; }
-  api.log(state, 'decision-head', `【決断】${key}${time ? `（${SLOT_NAME(state)}を使う）` : '（時間を使わない）'}`, typeof d.desc === 'function' ? d.desc(state, f) : d.desc, { factions: [f.id] });
+  api.log(state, 'decision-head', `【決断】${via || DEC_GROUP[key] ? `${via || DEC_GROUP[key]}：` : ''}${key}${time ? `（${SLOT_NAME(state)}を使う）` : '（時間を使わない）'}`, typeof d.desc === 'function' ? d.desc(state, f) : d.desc, { factions: [f.id] });
+  if (time && f.repair) HOOKS.stopRepair?.(state, f, api); // 時間を使う決断をした：修復を自動で切り上げる（Ver.0.50.0）
   if (time && key !== '眠る') { f.busySlot = nextSlotIndex(state); f.busyLabel = key; }
   d.run(state, f, api, target);
   HOOKS.afterDecision?.(state, f, key, api);
@@ -244,11 +273,11 @@ function vars(s, f, api) {
 function labelOf(s, f, t) {
   return labelFor(s, f.id, t);
 }
-function snipeTargets(s, f) {
+function snipeTargets(s, f, range = DR.snipeRange) {
   return visibleEnemies(s, f).filter((t) => {
     const d = (shortestPath(s.map, f.location, t.location) || []).length - 1;
     const known = s.intel[f.id]?.[t.id]?.contacted || s.disclosed[f.id]?.[t.id] || d <= 1;
-    return d >= 1 && d <= DR.snipeRange && known;
+    return d >= 1 && d <= range && known;
   });
 }
 function assassinTargets(s, f) {
@@ -258,7 +287,7 @@ export function snipe(s, f, t, api) {
   if (HOOKS.snipeAt) { api.log(s, 'narr', `${api.S(f)}は遥か彼方から、${api.S(t)}に狙いを定めた。――放たれた一矢が、夜を裂く。`, '', { factions: [f.id, t.id] }); HOOKS.snipeAt(s, f, t, api); return; } // sniper.js（結果・怒り・読まれ）
   const area = s.map.byId[t.location];
   const before = Math.round(t.sHp);
-  const dmg = Math.max(3, Math.round(f.sc.combat.atk * 1.6 * DR.snipeDmg * classMod(f, 'snipe') * (1 + area.visibility * 0.05) * s.rng.range(0.85, 1.15) - t.sc.combat.def * 0.3 * classMod(t, 'snipeDef')));
+  const dmg = Math.max(3, Math.round(f.sc.combat.atk * 1.6 * DR.snipeDmg * classMod(f, 'snipe') * (1 + area.visibility * 0.05) * s.rng.range(0.85, 1.15) - t.sc.combat.def * 0.3 * classMod(t, 'snipeDef')) * (HOOKS.snipeTakenMul?.(t) || 1)); // グラップラー：間合い
   t.sHp = Math.max(1, t.sHp - dmg);
   const cost = f.sc.mana.costs.attack; api.spendMana(s, f, cost);
   api.emit(s, DECISION_TALK.snipe, {}, { ...api.varsOf(s, f, t, area) }, 'narr', `狙撃（見晴らし${area.visibility}）／ 魔力−${cost}`, { factions: [f.id, t.id] });
@@ -269,10 +298,17 @@ export function snipe(s, f, t, api) {
   api.intelEvent(s, t, f, 'sense', { amount: 0.8 });
   frelAdd(s, f, t, -6);
 }
+/** 宝具で狙撃（与一。155節）：必中・1日1回・宝具の魔力・宝具を見られる */
+export function npSnipe(s, f, t, api) {
+  f._npSnipeDay = s.turn;
+  const d = (shortestPath(s.map, f.location, t.location) || []).length - 1;
+  api.log(s, 'narr', `${api.S(f)}が弓を引き絞り、祈るように目を閉じた。――南無八幡大菩薩。放たれた一矢は、${d}つ先の闇を一直線に裂いた。`, '宝具で狙撃（必中・1日1回）', { factions: [f.id, t.id] });
+  HOOKS.snipeAt?.(s, f, t, api, { np: true });
+}
 export function assassinate(s, f, t, api) {
   const presence = f.sc.combat.presence;
   const watch = t.companion && t.companion.injured <= 0 ? 0.1 : 0;
-  const p = assassinOdds(s, f, t); void presence; void watch;
+  const p = HOOKS.vowGuard?.(s, t, f, api) ? 0 : assassinOdds(s, f, t); void presence; void watch; // シールダー：守りの誓い（英霊が割って入る＝暗殺は成らない）
   const vv = { ...api.varsOf(s, f, t, s.map.byId[t.location]) };
   if (s.rng.chance(p)) {
     t.masterAlive = false; t.mHp = 0;
@@ -291,7 +327,11 @@ export function specialPolicyActions(state, factions, api) {
   for (const f of factions) {
     if (!f.alive) continue;
     const P = state.phase === 'night';
-    if (f.policy === '狙撃' && P) { const t = snipeTargets(state, f)[0]; if (t && state.rng.chance(0.6)) snipe(state, f, t, api); }
+    if (f.policy === '狙撃' && P) {
+      const tn = canNpSnipe(f) && f._npSnipeDay !== state.turn && f.mana >= f.sc.mana.costs.np * 1.5 && f.sHp >= f.sMaxHp * 0.3 ? snipeTargets(state, f, SK155.npSnipeRange).find((x) => x.sc.power.value >= f.sc.power.value) : null; // NPCの与一：魔力に余裕があり、強い相手なら宝具で
+      if (tn && state.rng.chance(0.6)) npSnipe(state, f, tn, api);
+      else { const t = snipeTargets(state, f)[0]; if (t && state.rng.chance(0.6)) snipe(state, f, t, api); }
+    }
     if (f.policy === '暗殺' && P) { const t = assassinTargets(state, f)[0]; if (t && state.rng.chance(0.35)) assassinate(state, f, t, api); }
     if (f.policy === '陣地構築' && f.location === f.home && !f.workshop) {
       f.workshop = true; f.fort = Math.max(1, f.fort || 0);
@@ -365,6 +405,7 @@ export function duelGathering(state, api) {
     const p = shortestPath(state.map, f.location, d.area);
     if (p && p.length > 1) f.location = p[1];
   }
+  if (d.final && state.phase === 'night') for (const f of [a, b]) { f.location = d.area; if (f.activity === '睡眠') f.activity = '戦争'; } // 最後の二騎：この夜、必ず落ち合う
   if (a.location === d.area && b.location === d.area && state.phase === 'night' && !d.announced) {
     d.announced = true;
     api.emit(state, DECISION_TALK.duelStart, {}, { ...api.varsOf(state, a, b, state.map.byId[d.area]) }, 'narr', '決戦：撤退なし', { factions: [a.id, b.id] });
@@ -380,6 +421,7 @@ export function initGrail(rng) {
 export function grailInsight(state, f, amount, api, src = '') {
   const g = state.grail; if (!g || g.known[f.id]) return;
   g.insight[f.id] = r2((g.insight[f.id] || 0) + amount);
+  if (f.id === state.playerId) (state.chatClues ||= {}).clueGrail = state.turn; // 相談のヒント
   if (f.id === state.playerId) api.log(state, 'system', `聖杯の真実への手がかり：${src} +${amount}（${g.insight[f.id]}/${GRAIL.insightNeed}）`, '', { factions: [f.id] });
   if (g.insight[f.id] >= GRAIL.insightNeed) {
     g.known[f.id] = true;
@@ -426,7 +468,7 @@ registerChoice('overseerVisit', {
       const ts = state.rng.shuffle(visibleEnemies(state, f)).slice(0, 2);
       for (const t of ts) { state.disclosed[f.id][t.id] = true; api.intelEvent(state, f, t, 'exchange', { amount: 1 }); }
       api.log(state, 'overseer', `${o.name}は霊器盤を一瞥し、${ts.map((t) => t.servant.class).join('と')}の陣営の居場所を教えた。`, '霊器盤：居場所の開示＋手がかり', { factions: [f.id] });
-      if (o.pattern !== '中立') { o.suspicion[f.id] = (o.suspicion[f.id] || 0) + 1; }
+      if (o.pattern !== '中立' && o.active !== false) { o.suspicion[f.id] = (o.suspicion[f.id] || 0) + 1; (o.signs ||= []).push({ at: state.phaseIndex, key: 'visit', note: '' }); }
     }
     if (key === 'grail') {
       const honest = o.pattern === '中立';
@@ -452,12 +494,17 @@ registerChoice('grailEnd', {
       options: [{ key: 'wish', label: '願いを叶える', desc: f.master.wish || '' }, ...(f.alive ? [{ key: 'incarnate', label: 'サーヴァントを受肉させる', desc: f.servant.wish ? `英霊の願い：${f.servant.wish}` : '' }] : []), { key: 'destroy', label: '聖杯を破壊する', desc: '誰の願いも叶わない' }] };
   },
   resolve: (state, d, key, api) => {
+    if (HOOKS.grailConfront?.(state, key, api)) return; // 監督役が聖杯の前に立ちはだかる（finale.js。対峙の後に grailApply）
+    grailApply(state, key, api);
+  },
+});
+/** 聖杯の扱いを決める（結末の文） */
+export function grailApply(state, key, api) {
     const f = me(state); const g = state.grail; const vv = { ...api.varsOf(state, f, null, state.map.byId[f.location]) };
     const T = key === 'wish' ? (g.contaminated ? GRAIL_TALK.wishDirty : GRAIL_TALK.wishClean) : key === 'incarnate' ? (g.contaminated ? GRAIL_TALK.incarnateDirty : GRAIL_TALK.incarnate) : (g.contaminated ? GRAIL_TALK.destroyDirty : GRAIL_TALK.destroyClean);
     state.grailResult = key;
     api.emit(state, T, {}, vv, 'ending', `結末：${{ wish: '願いを叶えた', incarnate: '受肉', destroy: '聖杯の破壊' }[key]}（聖杯は${g.contaminated ? '汚染されていた' : '正常だった'}）`, {});
-  },
-});
+}
 registerChoice('endgame', {
   build: (state) => {
     const f = me(state); const foes = visibleEnemies(state, f);

@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>聖杯戦争MVP ベータ版</title>
   <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/still.css"><!-- 場所の絵 1/2（消しても動く） -->
 </head>
 <body>
   <!-- タイトル画面 -->
@@ -55,33 +56,38 @@
   <main>
     <!-- ===== 戦況（上：地図／中央：ログ／下：時間帯・方針・再生） ===== -->
     <section class="panel-page is-active" id="page-battle">
-      <div class="battle-main">
+      <div class="battle-main" id="battleMain">
         <div class="mini-map card" id="miniMapCard">
-          <div id="miniMap" class="mini-map-view" aria-label="戦域図（エリアをタップすると移動先に指定）"></div>
-          <div class="mini-map-bar"><span id="destInfo" class="dest-info">エリアをタップすると移動先に指定できます</span><button id="btnMapToggle" class="small-btn" aria-pressed="false">地図を小さく</button></div>
+          <div class="map-band">
+            <b id="bandHere" class="band-here">◎ -</b>
+            <div id="bandNear" class="band-near" role="group" aria-label="となりの場所（押すと移動先に指定・もう一度押すと解除）"></div>
+            <button id="btnMapToggle" class="band-toggle" aria-expanded="false" aria-controls="mapFold">広げる ▾</button>
+          </div>
+          <div id="mapFold" hidden>
+            <div id="miniMap" class="mini-map-view" aria-label="戦域図（エリアをタップすると移動先に指定）"></div>
+            <div class="mini-map-bar"><span id="destInfo" class="dest-info">エリアをタップすると移動先に指定できます</span><button id="btnMapSmall" class="small-btn" aria-pressed="false" hidden>地図を小さく</button></div>
+          </div>
         </div>
 
         <div class="card log-card">
           <div class="log-wrap">
             <div id="logView" class="log-view" aria-live="polite"></div>
             <button id="btnNewLogs" class="new-logs" hidden>▼ 新しいログ</button>
+            <button id="tapHint" class="tap-hint" title="次のログを1件表示">押して進む</button>
           </div>
         </div>
 
-        <div class="dock" aria-label="操作">
-          <div class="dock-row dock-status">
-            <div class="status-line" id="statusLine">-</div>
-            <button id="btnMemo" class="mini-btn" aria-expanded="false" aria-controls="memoPanel" title="この聖杯戦争のメモ（自由に書き留められます）">メモ</button>
-            <button id="btnSaveMenu" class="mini-btn" title="セーブ／ロード・不具合の報告">セーブ</button>
+        <div class="dock" id="dock" aria-label="操作">
+          <div class="dock-row dock-status" id="dockStatus"><div class="status-line" id="statusLine">-</div></div>
+          <label class="hud-field" id="policyOld" for="policySelect" hidden>方針<span class="qm-slot" data-q="方針"></span> <select id="policySelect"></select></label>
+          <div id="policyChips" class="policy-chips" role="group" aria-label="方針"></div>
+          <div id="policyMore" class="policy-more" hidden>
+            <div id="policyRest" class="policy-chips rest" role="group" aria-label="ほかの方針"></div>
+            <p class="policy-now"><span class="qm-slot" data-q="方針"></span> <span id="policyNow"></span></p>
           </div>
-          <div class="dock-row">
-            <label class="hud-field" for="policySelect">方針<span class="qm-slot" data-q="方針"></span> <select id="policySelect"></select></label>
-          </div>
-          <div class="dock-row">
-            <button id="btnPlay" class="primary play" aria-pressed="false" title="自動で読み進め、時間帯も自動で切り替わります">▶ 再生</button>
+          <div id="dockMore" class="dock-row dock-more" hidden>
             <button id="btnNext" title="次のログを1件表示（ログが尽きたら次の時間帯へ）">次へ</button>
             <button id="btnToSep" title="次の区切り（1つの状況の終わり）まで表示">区切りまで</button>
-            <button id="btnFastEnd" class="fast-end" hidden title="もう戦いに加われないので、結末まで一気に進めます">結末まで早送り</button>
             <span class="talk-wrap">
               <button id="btnTalk" class="talk-btn" aria-label="サーヴァントと話す" aria-expanded="false" title="サーヴァントと話す">
                 <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H10l-4.5 3.5V17H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="8.5" cy="11" r="1.1" fill="currentColor"/><circle cx="12" cy="11" r="1.1" fill="currentColor"/><circle cx="15.5" cy="11" r="1.1" fill="currentColor"/></svg><span id="talkLeft" class="talk-left"></span>
@@ -99,6 +105,13 @@
               <option value="固定1.5秒">1.5秒ごと</option>
               <option value="速め">速め</option>
             </select>
+            <button id="btnMemo" aria-expanded="false" aria-controls="memoPanel" title="この聖杯戦争のメモ（自由に書き留められます）">メモ</button>
+            <button id="btnSaveMenu" title="セーブ／ロード・不具合の報告">セーブ</button>
+          </div>
+          <div class="dock-row dock-play" id="dockPlay">
+            <button id="btnPlay" class="primary play" aria-pressed="false" title="自動で読み進め、時間帯も自動で切り替わります">▶ 再生</button>
+            <button id="btnFastEnd" class="fast-end" hidden title="もう戦いに加われないので、結末まで一気に進めます">結末まで早送り</button>
+            <button id="btnMore" class="more-btn" aria-label="ほかの操作（次へ・区切りまで・話す・速さ・メモ・セーブ）" aria-expanded="false" aria-controls="dockMore">…</button>
           </div>
           <div class="dock-row quick-dec" id="quickDec" hidden aria-label="おすすめの決断"></div>
           <div class="queue-info" id="queueInfo"></div>
@@ -147,7 +160,7 @@
           </label>
           <label class="hud-field" for="lifeSelect">生活<span class="qm-slot" data-q="生活"></span>
             <select id="lifeSelect">
-              <option value="自動">自動（日常生活に合わせる）</option>
+              <option value="自動">自動（マスターの人物像に任せる）</option>
               <option value="専念">聖杯戦争に専念する</option>
               <option value="日常優先">日常生活を優先する</option>
             </select>
@@ -203,7 +216,7 @@
       </div>
       <div class="card arcana-card">
         <h2>大アルカナ（この聖杯戦争の運命）</h2>
-        <p class="hint">聖杯戦争の始まりに、22枚の大アルカナから3枚（「運命の輪」が出たら5枚）がシードで選ばれ、展開に色を付けます。どのカードが出たかは、ふだんは結末の後まで分かりません。ここでは検証のために、カードを指定して始められます（指定しない欄は乱数で選びます）。<b>効果が入っているのは22枚のうち16枚です。残りの6枚（魔術師・女教皇・皇帝・隠者・審判・世界）は今は記録だけで、順に入れていきます。</b>「女帝」はNPCのマスターをランダム生成する時だけ効きます。</p>
+        <p class="hint">聖杯戦争の始まりに、22枚の大アルカナから3枚（「運命の輪」が出たら5枚）がシードで選ばれ、展開に色を付けます。どのカードが出たかは、ふだんは結末の後まで分かりません。ここでは検証のために、カードを指定して始められます（指定しない欄は乱数で選びます）。<b>22枚すべてに効果が入っています。</b>「女帝」はNPCのマスターをランダム生成する時だけ効きます。</p>
         <div id="arcanaForce" class="arcana-force"></div>
         <div class="pairing-btns"><button id="btnArcanaApply">この指定で作り直す</button><button id="btnArcanaClear">指定を消す</button></div>
         <div id="arcanaDebug"></div>
@@ -268,22 +281,30 @@
       <div class="card">
         <h2>設定 ⚙</h2>
         <p class="hint">ここで変えた設定は、このブラウザに保存されます（遊んでいる途中でも変えられます）。</p>
+        <h3>メイン画面の形</h3>
+        <label class="ui-switch"><span id="uiClassicName">クラシック</span><input type="checkbox" role="switch" id="uiSimple" checked aria-label="メイン画面をシンプルな形にする（切るとクラシック）"><span class="ui-knob" aria-hidden="true"></span><span id="uiSimpleName">シンプル</span></label>
+        <p class="hint">シンプル：地図は細い帯、方針は札、文章を押して進みます。クラシック：以前の形です（大きな地図と、全部並んだボタン）。いつでも切り替えられます。</p>
         <h3>戦い</h3>
         <div class="vb-group toggles">
           <label class="toggle"><input type="checkbox" id="optMiseba"> 戦いの勝負どころで選ぶ（敵が宝具を構えた・霊基が危うい時に止まって、どうするかを選ぶ。1戦に2回まで。切ると自動で進みます）</label>
           <label class="toggle"><input type="checkbox" id="optCutin"> 宝具・令呪・踏みとどまりの場面で、文字を大きく出す（主人公の陣営と、戦っている敵。カットイン・お試し中）</label>
         </div>
         <h3>読みやすさ</h3>
+        <label class="hud-field text-size" for="textSizeSelect">字の大きさ
+          <select id="textSizeSelect"><option value="小さめ">小さめ</option><option value="ふつう" selected>ふつう</option><option value="大きめ">大きめ</option><option value="特大">特大</option></select>
+        </label>
         <div class="vb-group toggles">
           <label class="toggle"><input type="checkbox" id="optPauseSlot"> 時間帯の終わりで再生を止める（方針・決断の確認用）</label>
           <label class="toggle"><input type="checkbox" id="optGlossary"> 用語の横に「？」を表示する</label>
+          <label class="toggle"><input type="checkbox" id="optKeyOnly"> 要点で読む（選択・勝負どころ・宝具・真名・場面の結末など大事な行だけを流し、情景・1手ずつの攻防・心の声などは「▷ くわしく読む」にしまう。切ると全部流します＝じっくり読む）</label>
+          <label class="toggle"><input type="checkbox" id="optFoldDaily"> 日常の場面を「今日の二人」にまとめる（幕間の会話などを1日の終わりに1枚にまとめ、押すと全部読める。切ると、その場で流します）</label>
           <label class="toggle"><input type="checkbox" id="optQuietFull"> 静かな時間帯も全文を表示（ふだんは1行の要約にまとめる）</label>
           <label class="toggle"><input type="checkbox" id="optNoFlavor"> フレーバー省略（情景・日常会話・台詞・心の声を隠す）</label>
         </div>
         <h3>行動の設定</h3>
         <p class="hint">申し出・生活・遭遇時・戦闘（自動か、都度指示するか）は、決断タブの下にあります。</p>
         <div class="pairing-btns"><button id="btnOptToActs">決断タブの「行動の設定」を開く</button></div>
-        <p class="hint">再生の速さは、戦況タブの下の欄で変えられます。難易度は ≡ メニューの「検証」で変えられます（変えると最初からやり直し）。</p>
+        <p class="hint">再生の速さは、戦況タブの右下の「…」で変えられます（クラシックでは、再生ボタンの並び）。難易度は ≡ メニューの「検証」で変えられます（変えると最初からやり直し）。</p>
       </div>
     </section>
 
@@ -398,7 +419,7 @@
   <div class="modal" id="decisionModal" hidden role="dialog" aria-modal="true" aria-labelledby="decTitle">
     <div class="modal-box">
       <div class="modal-eyebrow" id="decEyebrow">重大な選択</div>
-      <h2 id="decTitle"></h2>
+      <div class="dec-head"><h2 id="decTitle"></h2><span id="decMood" class="dec-mood" hidden></span></div>
       <p id="decText"></p>
       <div id="decOptions" class="dec-options"></div>
       <button id="decLater" class="dec-later" title="ログを読み返してから選ぶ">ログを見てから選ぶ</button>
@@ -541,6 +562,7 @@
   </div>
 
   <script type="module" src="js/ui/main.js"></script>
+  <script type="module" src="js/ui/still.js"></script><!-- 場所の絵 2/2（消しても動く） -->
   <noscript>このページはJavaScriptを有効にして開いてください。</noscript>
 </body>
 </html>

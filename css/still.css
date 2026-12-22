@@ -1,0 +1,16 @@
+/* 場所の絵（js/ui/still.js）。クラシックの形では帯が無いので出ない */
+.mini-map.has-still { position: relative; overflow: hidden; }
+.mini-map > .still { position: absolute; left: 0; right: 0; top: 0; height: 134px; background: center 45% / cover no-repeat; opacity: .9; animation: stillIn .9s ease-out; }
+.mini-map > .still.out { opacity: 0; transition: opacity .9s; animation: none; }
+.mini-map > .still::after { content: ""; position: absolute; inset: 0; background: linear-gradient(transparent 25%, rgba(8, 10, 22, .72)); }
+.mini-map.has-still > :not(.still) { position: relative; }
+.has-still .map-band { min-height: 122px; align-items: flex-end; }
+.has-still .band-here { line-height: 44px; }
+.has-still .near-chip { background: rgba(8, 10, 22, .6); }
+.has-still .near-chip[aria-pressed="true"] { background: rgba(10, 60, 62, .8); }
+.has-still .band-here, .has-still .band-toggle { color: #ffe7a8; text-shadow: 0 0 6px #000, 0 0 3px #000; }
+#battleMain.classic .still { display: none; }
+@keyframes stillIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .mini-map > .still { animation: none; } .mini-map > .still.out { transition: none; } }
+/* 背の低い画面（スマホの横向きなど）では、文章の場所を優先して高くしない */
+@media (max-height: 560px) { .has-still .map-band { min-height: 44px; } .mini-map > .still { height: 100%; } }

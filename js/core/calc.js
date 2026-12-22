@@ -6,6 +6,7 @@
 //  - 人間と英霊の格差補正
 // 各関数は「値」と「内訳（breakdown）」を返し、検証表示に使う。
 // =============================================================
+import { effLuk } from './skillFx.js';
 import { POWER, MANA, COMBAT, EXISTENCE_TIER } from '../data/rules.js';
 import { raceOf } from '../data/race.js';
 import { techMystery } from './arts.js';
@@ -27,7 +28,7 @@ export function computePowerWeight(s) {
   const bd = [];
   const st = s.stats;
   let stat = 0;
-  for (const [k, coef] of Object.entries(POWER.stat)) stat += (st[k] || 0) * coef;
+  for (const [k, coef] of Object.entries(POWER.stat)) stat += (k === 'luk' ? effLuk(s, st) : (st[k] || 0)) * coef;
   bd.push(['能力値', r2(stat)]);
 
   const skill = Math.min(POWER.skillCap, s.skills.reduce((a, k) => a + k.value * POWER.skillPerRank, 0));
@@ -42,8 +43,8 @@ export function computePowerWeight(s) {
   for (const [k, v] of Object.entries(POWER.traitBonus)) if (hasTrait(s, k)) { trait += v; th.push(k); }
   if (trait) bd.push([`特性(${th.join('/')})`, r2(trait)]);
 
-  const cls = POWER.classBonus[s.class] ?? 0;
-  if (cls) bd.push([`クラス(${s.class})`, cls]);
+  const cls = POWER.classBonus[s.trueClass || s.class] ?? 0; // フェイカーの偽装：本当のクラスで
+  if (cls) bd.push([`クラス(${s.trueClass || s.class})`, cls]);
 
   const raw = stat + skill + kw + trait + cls;
   return { raw: r2(raw), value: r2(raw), breakdown: bd };
@@ -110,9 +111,9 @@ export function computeServantCombat(s) {
   return {
     maxHp: Math.round(COMBAT.hpBase + (st.end || 0) * COMBAT.hpPerEnd),
     atk: r2((st.str || 0) * 1.2 + (st.agi || 0) * 0.5 + (st.mag || 0) * 0.5),
-    def: r2((st.end || 0) * 1.0 + (st.luk || 0) * 0.3),
+    def: r2((st.end || 0) * 1.0 + effLuk(s, st) * 0.3), // 毘沙門の加護：幸運を1ランク上として（154節）
     spd: r2(st.agi || 0),
-    luck: st.luk || 0,
+    luck: effLuk(s, st),
     antiMagic, presence,
     tier: EXISTENCE_TIER.servant.tier + (divine ? EXISTENCE_TIER.divineBonus : 0),
   };

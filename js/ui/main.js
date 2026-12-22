@@ -5,7 +5,7 @@
 import { parseSettings, applyPatches } from '../core/parser.js';
 import { SERVANT_PATCHES, PATCH_MARK } from '../data/servantPatches.js';
 import { askConfirm, showText } from './dialog.js';
-import { createGame, stepPhase, stepTurn, stepTurns, resolveDecision, executeDecision, decisionStatus, decisionTargets, setDestination, servantTalk } from './journal.js';
+import { createGame, stepPhase, stepTurn, stepTurns, resolveDecision, executeDecision, decisionStatus, decisionTargets, setDestination, servantTalk, hasClue } from './journal.js';
 import { CHAT_RULES } from '../data/chat.js';
 import { isSpecialPolicyAllowed } from '../core/decisions.js';
 import { GLOSSARY } from '../data/glossary.js';
@@ -17,10 +17,11 @@ import { ARCANA_FX } from '../data/arcana.js';
 import { ARTS } from '../data/arts.js';
 import { updateRecords, recordsHtml, guideHtml, dexNumbers, dexLevel, setDexFilter } from './records.js';
 import { openSheet } from './statusSheet.js';
-import { bindSaveUi, autoSave, loadDirect, hasSave } from './saveUi.js';
+import { bindSaveUi, autoSave, loadDirect, saveInfo } from './saveUi.js';
 import { bindFeedback } from './feedback.js';
 import { showSynopsis, showEndRecap, bindRecap } from './recap.js';
 import { recommendDecisions } from '../core/guide.js';
+import { groupOf } from '../core/decisions.js';
 import { randomSeedString, RNG } from '../core/rng.js';
 import { openTutorial, openBasics } from './tutorial.js';
 import { TITLE_CHARMAKE_VOICE } from '../data/tutorial.js';
@@ -50,10 +51,12 @@ function saveStore(patch) {
 const app = {
   state: null,    // ゲーム状態（engine が管理）
   data: null,     // テキストから変換したゲームデータ
-  opt: { stats: true, logDetail: false, mapDetail: false, spoiler: false, instantMulti: true, noFlavor: false, autoDecide: false, pauseSlot: true, glossary: true, cutin: true, miseba: true },
+  opt: { stats: true, logDetail: false, mapDetail: false, spoiler: false, instantMulti: true, noFlavor: false, autoDecide: false, pauseSlot: true, glossary: true, cutin: true, miseba: true, foldDaily: false, keyOnly: true },
   slotPaused: false, // 時間帯の終わりで止まっている
   diplomacy: '都度選ぶ',
   policy: '自動',
+  textSize: 'ふつう',
+  classic: false, // メイン画面：true＝クラシック（以前の形）／false＝シンプル
   life: '自動',      // 生活：自動／専念／日常優先
   battle: '都度指示する', // 戦闘：自動／都度指示する（2026-12-05 作者の決定：既定は都度指示する）
   difficulty: '普通',
@@ -124,7 +127,7 @@ async function backToTitle() {
   const going = app.state && !app.state.over;
   if (!(await askConfirm(going ? 'タイトル画面に戻りますか？（いまの続きはオートセーブに保存され、タイトルの「つづきから」で再開できます）' : 'タイトル画面に戻りますか？', { ok: 'タイトルに戻る' }))) return;
   stopPlay();
-  if (going) autoSave();
+  if (going && !autoSave({ quiet: true }) && !(await askConfirm('オートセーブができませんでした。タイトルに戻ると、ここまでの続きは残りません。それでも戻りますか？', { ok: '戻る' }))) return;
   location.reload();
 }
 
@@ -284,24 +287,35 @@ function newGame(seed) {
 // ---------- 描画 ----------
 const queueLen = () => (app.state ? app.state.log.length - app.shown : 0);
 
+/** 日にち・時間帯と画面の色：いま読んでいる見出し（第1日・昼）に合わせる。区切りの記録を待つと、1つ前の時間帯のままになる */
+function renderSlot(view, pending) {
+  const s = app.state; let h = null;
+  for (let i = app.shown - 1; i >= 0 && !h; i--) if (s.log[i].kind === 'header' && s.log[i].slot) h = s.log[i];
+  const slot = h?.slot || view.slot || '朝';
+  $('statusLine').innerHTML = V.statusLine(h ? { ...view, turn: h.turn, slot, phase: h.phase } : view, pending);
+  document.documentElement.dataset.slot = slot; // style.css の data-slot
+}
+
 /** 陣営カード・マップ・状態行（表示済みログの最後の区切り時点で描く） */
 function renderPanels() {
   const s = app.state; if (!s) return;
   const { view, pending } = V.displayStateOf(s, app.shown);
-  $('statusLine').innerHTML = V.statusLine(view, pending);
+  renderSlot(view, pending);
   $('factionList').innerHTML = V.factionCards(view, app.opt);
   $('stageInfo').innerHTML = V.stageInfoHtml(view, app.opt);
   $('mapView').innerHTML = V.mapSvg(view, { ...app.opt, dest: s.playerDest });
   if (app.mapPick) $('areaInfo').innerHTML = V.areaInfoHtml(view, app.mapPick, app.opt);
   $('miniMap').innerHTML = V.mapSvg(view, { ...app.opt, dest: s.playerDest, mini: true });
   const dest = s.playerDest && s.map.byId[s.playerDest];
+  const band = V.mapBand(view, s.playerDest);
+  $('bandHere').dataset.kind = band.kind; $('bandHere').textContent = `◎ ${band.here}`; $('bandNear').innerHTML = band.near;
   $('destInfo').textContent = dest ? `移動先：${dest.name}（もう一度タップで解除）` : 'エリアをタップすると移動先に指定できます';
   $('mapDetail').innerHTML = app.opt.mapDetail ? V.mapDetailTable(view) : '';
   $('intelSheet').innerHTML = V.intelListHtml(view, app.opt);
   $('intelDebug').hidden = !app.opt.stats;
   $('intelDebug').innerHTML = V.intelDebugHtml(view, app.opt);
   $('relationDebug').hidden = !app.opt.stats;
-  $('relationDebug').innerHTML = V.relationDebugHtml(view, app.opt) + V.wayDebugHtml(view, app.opt);
+  $('relationDebug').innerHTML = V.relationDebugHtml(view, app.opt) + V.actDebugHtml(view, app.opt) + V.wayDebugHtml(view, app.opt);
   $('policyDebug').hidden = !app.opt.stats;
   $('policyDebug').innerHTML = V.policyDebugHtml(view, app.opt);
   $('overseerInfo').innerHTML = V.overseerHtml(s, app.opt);
@@ -351,7 +365,8 @@ function renderTabCoach() {
 function renderDecisions() {
   const s = app.state; if (!s) return;
   const list = decisionStatus(s);
-  const rec = recommendDecisions(s);
+  const rec = {}; // まとめた決断の中のもの（道具を使う など）は、まとめた決断の名前で勧める
+  for (const [k, why] of Object.entries(recommendDecisions(s))) { const g = groupOf(k); if (g) rec[g] ||= `${k}：${why}`; else rec[k] = why; }
   $('decisionList').innerHTML = V.decisionListHtml(list, s, rec);
   renderQuickDec(list, rec);
   const n = list.filter((d) => d.available).length;
@@ -381,27 +396,36 @@ function renderQuickDec(list, rec) {
   box.hidden = false;
   box.innerHTML = `<span class="qd-label">おすすめ</span>${fresh.map((d) => `<button class="mini-btn qd-new" data-qnew="${V.esc(d.key)}" title="新しく使えるようになった決断">NEW ${V.esc(d.key)}</button>`).join('')}${picks.map((k) => `<button class="mini-btn qd-btn" data-qdec="${V.esc(k)}" title="${V.esc(rec[k])}">${V.esc(k)}</button>`).join('')}<button class="mini-btn qd-more" data-qmore="1">決断一覧</button>`;
 }
+/** もう何も残っていないか（聖杯の選択・エピローグは、終結の後に出る。選び終えるまでは終わりにしない：作者 12-22） */
+const finished = (s) => s.over && !queueLen() && !s.pendingDecision;
 function renderControls() {
   const s = app.state; if (!s) return;
-  const q = queueLen();
+  const q = queueLen(); const ended = finished(s); const wait = !!s.pendingDecision && !q; // wait：選択を閉じて、ログを読み返している
   const info = $('queueInfo');
-  info.textContent = app.slotPaused && !q ? `時間帯の終わり：方針と決断を確認して「次へ」${talksLeft() > 0 ? '（フキダシで英霊に相談できます）' : ''}` : s.over && !q ? '聖杯戦争は終結した' : s.pendingDecision && !q ? '選択待ち（▶ 再生 か 次へ で選択に戻る）' : q ? `未表示 ${q}件` : '次のフェイズへ';
+  info.textContent = app.slotPaused && !q ? `時間帯の終わり：方針と決断を確認して「再生」${talksLeft() > 0 ? `（${app.classic ? '' : '「…」の'}フキダシで英霊に相談できます）` : ''}` : ended ? '聖杯戦争は終結した' : s.pendingDecision && !q ? '選択待ち（「選択に戻る」で続きへ）' : q ? `未表示 ${q}件` : '次のフェイズへ';
   info.classList.toggle('has', q > 0);
   $('btnPlay').setAttribute('aria-pressed', String(app.playing));
-  $('btnPlay').textContent = app.playing ? '❚❚ 一時停止' : '▶ 再生';
-  $('btnPlay').disabled = s.over && !q;
-  $('btnNext').disabled = s.over && !q;
-  $('btnToSep').disabled = s.over && !q;
+  $('btnPlay').textContent = app.playing ? '❚❚ 一時停止' : wait ? '▶ 選択に戻る' : '▶ 再生';
+  $('btnPlay').disabled = ended;
+  $('btnNext').disabled = ended;
+  $('btnToSep').disabled = ended;
   for (const id of ['btnPhase', 'btnTurn', 'btnMulti']) $(id).disabled = s.over;
   $('btnSkip').disabled = q === 0;
+  $('tapHint').hidden = app.classic || app.playing || ended;
   $('btnFastEnd').hidden = !(V.observerMode(s) && !s.over);
   if (s.over && q === 0) maybeEndRecap(); // 結末を読み終えたら振り返り
   // フキダシ：時間帯の区切り（再生が止まっていて、読み残しがない時）だけ話しかけられる
   const ok = canTalk(); const left = talksLeft();
   $('btnTalk').disabled = !ok;
   $('btnTalk').classList.toggle('glow', ok && app.slotPaused && left > 0);
+  const clue = ok && left > 0 && hasClue(s); // 噂・前触れを読み解ける時は「！」で強調
+  $('btnTalk').classList.toggle('clue', clue);
+  const shut = $('dockMore').hidden && !app.classic; // 「…」を閉じている時は、話せる合図を「…」に出す
+  $('btnMore').classList.toggle('glow', shut && ok && app.slotPaused && left > 0);
+  $('btnMore').classList.toggle('clue', shut && clue);
+  $('btnTalk').closest('.talk-wrap')?.classList.toggle('clue', clue); // メニューの「相談する」にも印
   $('talkLeft').textContent = s.factions.find((f) => f.id === s.playerId)?.masterAlive ? String(left) : '';
-  $('btnTalk').title = ok ? `サーヴァントと話す（今日あと${left}回）` : '時間帯の区切りで再生が止まった時に話しかけられます';
+  $('btnTalk').title = ok ? `サーヴァントと話す（今日あと${left}回）${clue ? '。気になる噂について、英霊が何か言いたそうだ（相談する）' : ''}` : '時間帯の区切りで再生が止まった時に話しかけられます';
   if (!ok) $('talkMenu').hidden = true;
 }
 
@@ -421,7 +445,11 @@ function renderAll() {
   renderPairing();
   $('playerSelect').innerHTML = s.factions.filter((f) => !f.hidden).map((f) => `<option value="${f.id}" ${f.id === s.playerId ? 'selected' : ''}>${V.esc(f.master.name)} × ${V.esc(f.servant.class)}</option>`).join('');
   const meF = s.factions.find((f) => f.id === s.playerId);
-  $('policySelect').innerHTML = V.policyOptions(app.policy, (k) => !meF || isSpecialPolicyAllowed(s, meF, k) || k === app.policy, meF?.servant);
+  const polOk = (k) => !meF || isSpecialPolicyAllowed(s, meF, k) || k === app.policy;
+  $('policySelect').innerHTML = V.policyOptions(app.policy, polOk, meF?.servant);
+  const chips = V.policyChips(app.policy, polOk, meF?.servant, !$('policyMore').hidden);
+  $('policyChips').innerHTML = chips.main; $('policyRest').innerHTML = chips.rest;
+  $('policyNow').textContent = POLICIES[app.policy]?.label || '自動（AIに任せる）';
   const fitNote = meF ? (fitsStrategy(meF.servant, app.policy) ? ' ★英霊の得意な戦い方（攻撃・防御が少し上がる）' : '') : '';
   $('policyHint').textContent = (app.policy === '自動' ? '方針はマスターの性格と状況からAIが選びます（英霊の得意な戦い方も考えます）。' : POLICIES[app.policy]?.label || '') + fitNote + (meF ? `　★＝${strategyLabel(meF.servant)}に向いた方針` : '');
   renderPanels();
@@ -455,11 +483,51 @@ function revealNext() {
     if (og?.set.has(i)) { if (i === og.first) { shownEntry = e; html = V.openingGroupHtml(s, app.opt, og); } continue; }
     shownEntry = e;
   }
+  // 要点で読む（⑥）：しまう行が続くなら、まとめて「▷ くわしく読む（n行）」1つに
+  lastGroup = null;
+  if (shownEntry && !html && V.keyOnlyOn(app.opt)) {
+    const i0 = app.shown - 1;
+    let pv = i0 - 1; while (pv >= 0 && !V.isLogVisible(s.log[pv], s, app.opt)) pv--;
+    const idxs = pv >= 0 ? [pv, i0] : [i0];
+    for (let k = app.shown; k < s.log.length; k++) if (V.isLogVisible(s.log[k], s, app.opt)) idxs.push(k);
+    const mask = V.moreMask(s, app.opt, idxs);
+    const at = pv >= 0 ? 1 : 0;
+    if (mask[at]) {
+      const run = [];
+      for (let j = at; j < idxs.length && mask[j]; j++) run.push(idxs[j]);
+      for (let k = app.shown; k <= run[run.length - 1]; k++) if (s.log[k].snap) hitSnap = true;
+      app.shown = run[run.length - 1] + 1;
+      html = V.moreHtml(s, app.opt, run.map((k) => s.log[k]));
+      shownEntry = { kind: 'more', text: '' };
+    }
+  }
+  // 戦いの1合の地の文は、続けてまとめて出す（④）。待ち時間はまとめた分を読み終えるまで
+  if (shownEntry?.rd && !html) {
+    const grp = [shownEntry];
+    while (app.shown < s.log.length) {
+      const e2 = s.log[app.shown];
+      if (!V.isLogVisible(e2, s, app.opt)) { if (e2.snap) hitSnap = true; app.shown++; continue; }
+      if (e2.rd !== shownEntry.rd) break;
+      grp.push(e2); app.shown++;
+    }
+    if (grp.length > 1) { lastGroup = grp; html = grp.map((x) => V.logEntryHtml(x, s, { ...app.opt, pace: app.speed, bulk: app.bulk }, true)).join(''); }
+  }
+  if (shownEntry?.kind === 'header') { const d = V.displayStateOf(s, app.shown); renderSlot(d.view, d.pending); }
   if (shownEntry) {
-    const follow = isNearBottom(lv); // 上を読んでいる最中なら追いかけない
-    lv.insertAdjacentHTML('beforeend', html || V.logEntryHtml(shownEntry, s, app.opt, true));
+    // 上を読んでいる最中なら追いかけない。前の回にまとまりの頭へ合わせたまま（手で動かしていない）なら追いかける
+    const follow = isNearBottom(lv) || (pinnedAt != null && Math.abs(lv.scrollTop - pinnedAt) < 4);
+    lv.querySelectorAll('.log-recall .rc-in').forEach((x) => x.classList.remove('rc-in')); // 最高潮の回収の途中で先へ進んだ：残りの段落をすぐ出す
+    const prevLast = lv.lastElementChild;
+    lv.insertAdjacentHTML('beforeend', html || V.logEntryHtml(shownEntry, s, { ...app.opt, pace: app.speed, bulk: app.bulk }, true));
     while (lv.childElementCount > V.LOG_MAX_DOM) lv.firstElementChild.remove();
-    if (follow) lv.scrollTop = lv.scrollHeight;
+    const first = prevLast?.isConnected ? prevLast.nextElementSibling : lv.firstElementChild;
+    pinnedAt = null;
+    if (follow) {
+      // 新しく出たまとまりが画面より高い時は、まとまりの頭を画面の上に合わせる（下だけ見えて上が読めない、を防ぐ・作者 12-15）
+      const top = first ? first.getBoundingClientRect().top - lv.getBoundingClientRect().top + lv.scrollTop : lv.scrollHeight;
+      if (lv.scrollHeight - top > lv.clientHeight) { lv.scrollTop = Math.max(0, top - 8); pinnedAt = lv.scrollTop; }
+      else lv.scrollTop = lv.scrollHeight;
+    }
     else { app.unseen++; showNewPill(); }
     if (shownEntry.cutin && app.opt.cutin && !app.bulk) showCutin(shownEntry.cutin);
   }
@@ -484,7 +552,7 @@ function showCutin(c) {
   const kind = c.kind || 'np';
   const main = kind === 'np' ? c.np : c.text;
   const m = String(main || '').match(/^(.+?)[（(](.+)[）)]$/);
-  const body = m ? `<ruby>${V.esc(m[1])}<rt>${V.esc(m[2])}</rt></ruby>` : V.esc(main);
+  const body = /｜.+《.+》/.test(main || '') ? V.rubyHtml(V.esc(main)) : m ? `<ruby>${V.esc(m[1])}<rt>${V.esc(m[2])}</rt></ruby>` : V.esc(main);
   el.querySelector('.cutin-np').innerHTML = kind === 'seal' ? body : `『${body}』`;
   const sub = el.querySelector('.cutin-sub'); if (sub) { sub.textContent = c.sub || ''; sub.hidden = !c.sub; }
   el.classList.toggle('foe', !!c.foe);
@@ -504,12 +572,27 @@ function revealAll() {
  * 次のログまでの待ち時間。「読書ペース」系は、直前に表示したログの文字数に比例して長くなる
  * （長い文はじっくり、短い台詞はテンポよく）。
  */
+const QUICK_KINDS = new Set(['sep', 'header', 'decision-head', 'bondsum', 'notes', 'status', 'unlock', 'move', 'chapterEnd', 'more']); // more：要点で読む（⑥）の「くわしく読む」
+const QUICK_MS = 350;
+let lastGroup = null; // 続けて出した戦いの1合のまとまり（④）
+let pinnedAt = null; // まとまりの頭に合わせた時の位置（作者 12-15：まとまりの上が読めない）
 function delayFor(e) {
   const sp = PLAYBACK_SPEEDS[app.speed] || PLAYBACK_SPEEDS.読書ペース;
-  if (sp.fixed) return sp.fixed;
-  if (!e) return sp.base;
-  const text = String(e.text || '').replace(/\{\{S:F\d+\}\}/g, '英霊名英霊名') + (e.scene || '') + (e.lines || []).join('');
-  return Math.min(12000, Math.round(sp.base + text.length * sp.perChar));
+  if (e && lastGroup && lastGroup[0] === e) return V.groupDelay(lastGroup, sp, delayFor1); // 1合のまとまり：まとめて読み終えるまで
+  return delayFor1(e);
+}
+function delayFor1(e) {
+  const sp = PLAYBACK_SPEEDS[app.speed] || PLAYBACK_SPEEDS.読書ペース;
+  if (!e) return sp.fixed || sp.base;
+  // 決まった形の行（区切り・見出し・決断の見出し・絆のまとめ・手帳・持ち物・解禁・移動・章の終わり）は待たずに続けて出す（UX_PLAN 12節①）
+  if (QUICK_KINDS.has(e.kind)) return Math.min(sp.fixed || 99999, QUICK_MS);
+  if (e.kind === 'recall') return V.recallPace(e, app.speed).total; // 最高潮の回収：段落を1つずつ出し終え、読み終えるまで待つ（上限なし）
+  // 英霊の夢・昔語りのような大事な長文（⟪L⟫の引用・keep・important）は、上限なしで読み終えるまで待つ。
+  // 引用のある文は、固定の秒数・速め でも読書ペースより速くしない（作者の要望 12-14：じっくり読ませる）
+  const deep = /⟪L⟫/.test(e.text || '') || e.keep || e.important;
+  const text = String(e.text || '').replace(/\{\{S:F\d+\}\}/g, '英霊名英霊名').replace(/⟪\/?L⟫/g, '') + (e.scene || '') + (e.lines || []).join('');
+  if (sp.fixed) return /⟪L⟫/.test(e.text || '') ? Math.max(sp.fixed, Math.round(PLAYBACK_SPEEDS.読書ペース.base + text.length * PLAYBACK_SPEEDS.読書ペース.perChar)) : sp.fixed;
+  return Math.min(deep ? 60000 : 12000, Math.round(sp.base + text.length * sp.perChar));
 }
 
 /**
@@ -564,7 +647,7 @@ function scheduleNext() {
 }
 /** 再生：ログを読み進め、尽きれば次のフェイズ、決断が来れば一時停止 */
 function startPlay() {
-  if (!app.state || (app.state.over && !queueLen())) return;
+  if (!app.state || finished(app.state)) return;
   app.playing = true;
   if (app.timer) clearTimeout(app.timer);
   step();
@@ -601,8 +684,11 @@ function maybeShowDecision() {
   $('decEyebrow').textContent = d.label || '選択';
   $('decLater').hidden = d.kind === 'encounter'; // 戦いの勝負どころでも、ログを読み返してから選べる（2026-12-05 作者の要望）
   $('decTitle').textContent = V.namesNowText(d.title || '', app.state);
-  $('decText').textContent = V.namesNowText(d.text || '', app.state);
-  $('decOptions').innerHTML = d.options.map((o) => `<button data-key="${V.esc(o.key)}"><b>${V.namesNow(app.state, o.label || '')}</b>${o.desc ? `<small>${V.namesNow(app.state, o.desc)}</small>` : ''}</button>`).join('');
+  const mood = V.moodOf(d); const plain = mood ? V.stripMood : (t) => t || ''; // 態度の札は、題の横に1つだけ
+  $('decMood').hidden = !mood; $('decMood').textContent = mood || ''; $('decMood').dataset.mood = mood || '';
+  $('decisionModal').classList.toggle('np-alert', d.kind === 'miseba' && d.scene === 'np'); // 敵の宝具：画面の縁が静かに赤くなる
+  $('decText').textContent = V.namesNowText(plain(d.text), app.state);
+  $('decOptions').innerHTML = d.options.map((o) => `<button data-key="${V.esc(o.key)}"><b>${V.namesNow(app.state, plain(o.label))}</b>${o.desc ? `<small>${V.namesNow(app.state, o.desc)}</small>` : ''}</button>`).join('');
   $('decisionModal').hidden = false;
   $('decOptions').querySelector('button')?.focus();
 }
@@ -671,12 +757,38 @@ function renderCustomInfo() {
   $('customInfo').textContent = c?.text ? `作った主人公：${nm || '（名前なし）'}${c.on ? '（使用中）' : '（使っていない）'}` : 'まだ作っていません。';
 }
 
-/** 画面下に短い通知（実績など） */
+/** 画面の上の端に、細い一行の通知（実績など） */
 function toast(text) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = text;
   document.body.appendChild(t); setTimeout(() => t.classList.add('show'), 10);
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 400); }, 3200);
 }
+
+/** 欄を開け閉めしても、読んでいた一番下の行が隠れないように */
+function keepBottom(fn) { const lv = $('logView'); const at = isNearBottom(lv); fn(); if (at) lv.scrollTop = lv.scrollHeight; }
+/** 地図を広げる／細い帯だけにする */
+function setMapOpen(open) { keepBottom(() => { $('mapFold').hidden = !open; }); $('btnMapToggle').textContent = open ? 'たたむ ▴' : '広げる ▾'; $('btnMapToggle').setAttribute('aria-expanded', String(open)); }
+/** 右下の「…」（次へ・区切りまで・話す・速さ・メモ・セーブ） */
+function setDockMore(open) { keepBottom(() => { $('dockMore').hidden = !open; }); $('btnMore').setAttribute('aria-expanded', String(open)); }
+/** メイン画面の形（設定 ⚙ のスイッチ・作者 12-22）：クラシックでは、同じボタンを以前の並びへ移し、地図をいつも出す */
+function applyLayout() {
+  const old = app.classic;
+  const talk = document.querySelector('.talk-wrap');
+  $('battleMain').classList.toggle('classic', old);
+  if (old) {
+    $('dockStatus').append($('btnMemo'), $('btnSaveMenu'));
+    $('btnPlay').after($('btnNext'), $('btnToSep')); $('dockPlay').append(talk, $('speedSelect'));
+  } else $('dockMore').append($('btnNext'), $('btnToSep'), talk, $('speedSelect'), $('btnMemo'), $('btnSaveMenu'));
+  $('policyOld').hidden = !old; $('policyChips').hidden = old; $('btnMore').hidden = old; $('policyMore').hidden = true;
+  document.querySelector('.map-band').hidden = old; $('btnMapSmall').hidden = !old;
+  const st = loadStore();
+  setMapOpen(old || !!st.mapOpen); setMapSmall(old && !!st.mapSmall); setDockMore(!old && !!st.dockMore);
+}
+/** クラシックの「地図を小さく」 */
+function setMapSmall(small) { $('miniMapCard').classList.toggle('collapsed', small); $('btnMapSmall').textContent = small ? '地図を大きく' : '地図を小さく'; $('btnMapSmall').setAttribute('aria-pressed', String(small)); }
+/** 字の大きさ（設定 ⚙） */
+const TEXT_SIZES = { 小さめ: 0.9, ふつう: 1, 大きめ: 1.15, 特大: 1.3 };
+function applyTextSize() { document.documentElement.style.setProperty('--text-zoom', TEXT_SIZES[app.textSize]); }
 
 /** フキダシで話しかけられるか：時間帯の区切りで止まっている（または読み残しが無く止まっている）時だけ */
 function canTalk() {
@@ -692,7 +804,7 @@ function talksLeft() {
 
 /** 画面の設定から、エンジンへの入力をつくる */
 function inputOf() {
-  return { playerPolicy: app.policy, playerDiplomacy: app.diplomacy, playerLife: app.life, encounterMode: app.encMode, battleMode: app.battle, miseba: app.opt.miseba !== false };
+  return { playerPolicy: app.policy, playerDiplomacy: app.diplomacy, playerLife: app.life, encounterMode: app.encMode, battleMode: app.battle, miseba: app.opt.miseba !== false, foldDaily: app.opt.foldDaily === true };
 }
 
 // ---------- 決断（確認ウインドウ → 実行） ----------
@@ -703,7 +815,7 @@ function openConfirm(key) {
   pausePlay();
   confirmKey = key; confirmTarget = null;
   $('cfTitle').textContent = `「${key}」を実行しますか？`;
-  $('cfText').textContent = `${V.namesNowText(d.desc, s)}${d.needsTarget ? '\n対象を選んでください。' : ''}`;
+  $('cfText').textContent = `${V.namesNowText(d.ask || d.desc, s)}${d.needsTarget ? '\n対象を選んでください。' : ''}`;
   const ts = d.needsTarget ? decisionTargets(s, key) || [] : [];
   $('cfTargets').innerHTML = ts.map((t) => `<button data-target="${V.esc(t.key)}"><b>${V.namesNow(s, t.label)}</b>${t.desc ? `<small>${V.namesNow(s, t.desc)}</small>` : ''}</button>`).join(''); // 名前の目印は名前に
   // 対象がエリアなら、地図からも選べる
@@ -783,10 +895,16 @@ function bind() {
   $('mapView').addEventListener('click', (e) => { const g = e.target.closest('[data-area]'); if (!g || !app.state) return; app.mapPick = g.dataset.area; $('areaInfo').innerHTML = V.areaInfoHtml(V.displayStateOf(app.state, app.shown).view, app.mapPick, app.opt); });
   $('areaInfo').addEventListener('click', (e) => { const b = e.target.closest('[data-area-dest]'); if (b) { onMapTap(b.dataset.areaDest); $('areaInfo').innerHTML = V.areaInfoHtml(V.displayStateOf(app.state, app.shown).view, b.dataset.areaDest, app.opt); } });
   $('btnMapToggle').addEventListener('click', () => {
-    const c = $('miniMapCard').classList.toggle('collapsed');
-    $('btnMapToggle').textContent = c ? '地図を大きく' : '地図を小さく'; $('btnMapToggle').setAttribute('aria-pressed', String(c));
-    saveStore({ mapSmall: c });
+    const open = $('mapFold').hidden; setMapOpen(open); saveStore({ mapOpen: open });
   });
+  $('bandNear').addEventListener('click', (e) => { const b = e.target.closest('[data-area]'); if (b) onMapTap(b.dataset.area); });
+  $('btnMore').addEventListener('click', () => { const open = $('dockMore').hidden; setDockMore(open); saveStore({ dockMore: open }); renderControls(); });
+  $('policySelect').addEventListener('change', () => { app.policy = $('policySelect').value; saveStore({ policy: app.policy }); renderAll(); });
+  $('uiSimple').checked = !app.classic;
+  $('uiSimple').addEventListener('change', () => { app.classic = !$('uiSimple').checked; saveStore({ classic: app.classic }); applyLayout(); if (app.state) renderAll(); });
+  $('btnMapSmall').addEventListener('click', () => { const c = !$('miniMapCard').classList.contains('collapsed'); setMapSmall(c); saveStore({ mapSmall: c }); });
+  $('textSizeSelect').value = app.textSize;
+  $('textSizeSelect').addEventListener('change', () => { app.textSize = $('textSizeSelect').value; applyTextSize(); saveStore({ textSize: app.textSize }); });
 
   $('btnSeedApply').addEventListener('click', () => newGame($('seedInput').value.trim() || randomSeedString()));
   $('seedInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('btnSeedApply').click(); });
@@ -795,7 +913,7 @@ function bind() {
   $('areaCountSelect').addEventListener('change', () => newGame(app.state?.seed));
   $('mapModeSelect').addEventListener('change', () => newGame(app.state?.seed));
 
-  const toggles = { optStats: 'stats', optLogDetail: 'logDetail', optMapDetail: 'mapDetail', optInstantMulti: 'instantMulti', optAutoDecide: 'autoDecide', optPauseSlot: 'pauseSlot', optGlossary: 'glossary', optCutin: 'cutin', optMiseba: 'miseba', optNoFlavor: 'noFlavor', optSpoiler: 'spoiler', optQuietFull: 'quietFull' };
+  const toggles = { optStats: 'stats', optLogDetail: 'logDetail', optMapDetail: 'mapDetail', optInstantMulti: 'instantMulti', optAutoDecide: 'autoDecide', optPauseSlot: 'pauseSlot', optGlossary: 'glossary', optCutin: 'cutin', optMiseba: 'miseba', optNoFlavor: 'noFlavor', optSpoiler: 'spoiler', optQuietFull: 'quietFull', optFoldDaily: 'foldDaily', optKeyOnly: 'keyOnly' };
   for (const [id, key] of Object.entries(toggles)) {
     $(id).checked = !!app.opt[key];
     $(id).addEventListener('change', () => { app.opt[key] = $(id).checked; saveStore({ opt: app.opt }); renderAll(); });
@@ -808,13 +926,30 @@ function bind() {
     app.playerFactionId = $('playerSelect').value;
     newGame(app.state?.seed);
   });
-  $('policySelect').addEventListener('change', () => { app.policy = $('policySelect').value; saveStore({ policy: app.policy }); renderAll(); });
+  for (const id of ['policyChips', 'policyRest']) {
+    $(id).addEventListener('click', (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.matches('[data-policy-more]')) { const m = $('policyMore'); m.hidden = !m.hidden; b.setAttribute('aria-expanded', String(!m.hidden)); return; }
+      app.policy = b.dataset.policy; $('policyMore').hidden = true; saveStore({ policy: app.policy }); renderAll();
+      (document.querySelector(`#policyChips [data-policy="${CSS.escape(app.policy)}"]`) || document.querySelector('#policyChips .pol-more'))?.focus({ preventScroll: true }); // 札を描き直しても、選んだ所にとどまる
+    });
+  }
 
   // 再生・一時停止・次へ（ターンの切り替えは自動。決断が来れば止まる）
   // 時間帯の終わりで止まっている時は、「次へ」「再生」で次の時間帯へ進み、再生を再開する
   const resumeSlot = () => { app.slotPaused = false; app.slotGo = true; startPlay(); };
   $('btnPlay').addEventListener('click', () => { if (app.slotPaused) resumeSlot(); else if (app.playing) pausePlay(); else startPlay(); });
-  $('btnNext').addEventListener('click', () => { if (app.slotPaused) { resumeSlot(); return; } pausePlay(); step(); });
+  const nextOne = () => { if (app.slotPaused) { resumeSlot(); return; } pausePlay(); step(); };
+  $('btnNext').addEventListener('click', nextOne);
+  const tapNext = () => {
+    if (finished(app.state)) return;
+    const lv = $('logView');
+    if (!isNearBottom(lv)) { // まだ下に続きがある：先に、読んでいない所まで送る（読み返している時に、うっかり進めない）
+      lv.scrollTop = pinnedAt != null ? lv.scrollTop + lv.clientHeight * 0.85 : lv.scrollHeight; return;
+    }
+    nextOne();
+  };
+  $('tapHint').addEventListener('click', () => { if (app.state && !app.playing) tapNext(); });
   // 用語の「？」
   document.querySelectorAll('.qm-slot').forEach((el) => { el.outerHTML = V.qm(el.dataset.q); });
   document.addEventListener('click', (e) => {
@@ -836,6 +971,18 @@ function bind() {
   $('speedSelect').addEventListener('change', () => { app.speed = $('speedSelect').value; saveStore({ speed: app.speed }); });
   $('btnNewLogs').addEventListener('click', () => { const lv = $('logView'); lv.scrollTop = lv.scrollHeight; hideNewPill(); });
   $('logView').addEventListener('scroll', () => { if (isNearBottom($('logView'))) hideNewPill(); });
+  // 自動再生の途中でログをタップすると、残りの待ち時間をとばして次の行へ（UX_PLAN 12節②）
+  $('logView').addEventListener('click', (e) => {
+    const s = app.state; if (!s) return;
+    if (e.target.closest('a, button, input, select, summary, details, .qm, [data-term], [data-fid], [data-sid]')) return;
+    if (String(window.getSelection?.() || '').length) return; // 文字を選んでいる時は進めない
+    if (!app.playing) { if (!app.classic) tapNext(); return; } // 止まっている時：押すと1つ進む（作者 12-22。クラシックでは今まで通り進めない）
+    if (!app.timer || s.pendingDecision && choiceWaiting(s)) return;
+    clearTimeout(app.timer); app.timer = null;
+    step();
+    if (app.playing) scheduleNext();
+    renderControls();
+  });
 
   // 決断
   $('decOptions').addEventListener('click', (e) => { const b = e.target.closest('button[data-key]'); if (b) chooseDecision(b.dataset.key); });
@@ -906,7 +1053,7 @@ function bind() {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.qdec) { openConfirm(b.dataset.qdec); return; }
     const key = b.dataset.qnew;
-    if (key) app.decSeen?.add(key);
+    if (key) { app.decSeen?.add(key); openConfirm(key); return; } // NEW も、押したらすぐ確認の画面（作者 12-21：おすすめに出てもすぐ実行できない）
     showTab('decisions');
     if (key) {
       const el = document.querySelector(`#decisionList [data-dec="${CSS.escape(key)}"]`)?.closest('.dec-item, li, div');
@@ -1073,7 +1220,7 @@ const HELP_HTML = `
 <ul>
   <li>サーヴァントデータの「固有:」に書かれた英霊だけが使える仕組みです（例：カエサルの「英雄議事録」「カメオ物販」）。</li>
   <li><b>英雄議事録</b>：毎朝、朝刊が届き、昨日の出来事と2区画以内の陣営の居場所が分かります。決断「議事録を検閲・配布する」で、検閲（敵が手がかりを得にくくなる）・民衆に配る（友好度＋、ただし居場所が知れ渡る）・偽の記事を敵に送る（その陣営の追跡を断ち、推理を後退させる）ができます。</li>
-  <li><b>カメオ物販</b>：決断「カメオを作らせる」で礼装のカメオ／インタリオ（低ランクの対魔力・幸運／策謀）を作り、「物販をする」で所持金を稼ぎます（敵にも売るので顔が知られることも）。</li>
+  <li><b>カメオ物販</b>：決断「支度を整える」の【作る】で礼装のカメオ／インタリオ（低ランクの対魔力・幸運／策謀）を作り、「物販をする」で所持金を稼ぎます（敵にも売るので顔が知られることも）。</li>
   <li><b>ライブ</b>（カエサル）：決断「ミニライブをする」（野外の演壇。開けた場所・市街地）と「劇場でライブを開く」（宝具の大展開。1日1回）。人が集まるほど観客から魔力が戻り、<b>話題度</b>（すぐ冷める）と<b>人気度</b>（たまる）が上がって、次はもっと人が集まります。近くの陣営には居場所が知られます。ライブの後の物販はよく売れ、お金か魔力を選べます。話題度・人気度は情報タブの「陣営」に出ます。</li>
 </ul>
 <h3>絆の上下・お金持ちの英霊・場を作る宝具</h3>
@@ -1173,9 +1320,10 @@ const HELP_HTML = `
 </ul>
 <h3>画面の使い方（戦況）</h3>
 <ul>
-  <li><b>上：地図</b>。エリアをタップすると<b>移動先</b>に指定でき、方針より優先してそこへ向かいます（もう一度タップで解除）。「地図を小さく」で縮められます。</li>
+  <li><b>上：地図の帯</b>。今いる場所（◎）と、となりの場所が並びます。場所を押すと<b>移動先</b>に指定でき、方針より優先してそこへ向かいます（もう一度押すと解除）。「広げる」で地図の全体が開きます。</li>
   <li><b>中央：ログ</b>。時間帯の始めに、主人公の状態（霊基・魔力・戦意・令呪）と、居場所の分かっている敵が1行で表示されるので、タブを開かなくても状況が分かります。</li>
-  <li><b>下：時間帯・方針・再生</b>。▶ 再生で読み進め、時間帯の終わりで止まります。「次へ」で次の時間帯へ。</li>
+  <li><b>下：時間帯・方針・再生</b>。方針は札を押して選びます（残りの方針は札の「…」）。▶ 再生で読み進め、時間帯の終わりで止まります。<b>文章を押しても、1つずつ進みます。</b>「次へ」「区切りまで」・英霊と話す・再生の速さ・メモ・セーブは、右下の「…」の中です。</li>
+  <li><b>画面の色</b>は、朝・昼・夕・夜で移ろいます。<b>字の大きさ</b>と、<b>メイン画面の形</b>（シンプル／クラシック）は「設定 ⚙」で選べます。ここの説明はシンプルの形のものです。</li>
   <li>上のタブは 戦況・決断・指南・陣営（真名・推理のまとめも）・地図・監督役（エリアをタップすると説明）・記録 の順です。地図には自分の拠点（拠・陣）、使い魔（使）、別行動中のマスター（主）の印が出ます。申し出・生活・遭遇時の設定は「決断」タブにあります。使い魔など場所を選ぶ決断は、確認ウインドウの地図をタップしても選べます。</li>
   <li>フレーバー省略・他陣営も表示・シード・<b>難易度</b>などは<b>検証</b>タブにまとめました。内部数値は最初から表示されます（真名や他陣営の秘密は「他陣営も表示」の時だけ）。</li>
   <li>タブの中身が更新されると、そのタブが<b>水色に光ります</b>。開くと消えます。</li>
@@ -1193,7 +1341,7 @@ const HELP_HTML = `
 <ul>
   <li>1日は<b>朝・昼・夕・夜</b>の4つの時間帯に分かれます。マスターは時間帯ごとに「聖杯戦争（移動・偵察・戦闘）」「睡眠」「日常生活（仕事・学校）」のどれかをします。</li>
   <li>夜が明ける前のまどろみの中で、マスターは英霊の記憶を<b>夢</b>に見ることがあります（絆が深まる）。英霊と共に戦った翌朝や、絆が深い時ほど見やすくなります。</li>
-  <li>仕事や学校があるマスターは、昼間は日常生活に出ます。日常ばかりで戦いをおろそかにすると、特に戦い好きの英霊は<b>愛想を尽かし</b>て絆が下がります。「生活」の設定（自動／聖杯戦争に専念／日常生活を優先）で主人公の過ごし方を選べます。</li>
+  <li>仕事や学校があるマスターは、昼間は日常生活に出ます。日常ばかりで戦いをおろそかにすると、特に戦い好きの英霊は<b>愛想を尽かし</b>て絆が下がります。日常を続けるかどうかは、マスターの人物像で決まり（日常を守る・隠れ蓑にする・休んで打ち込む）、英霊との衝突や自分が狙われたなどの転機で、聖杯戦争に打ち込むようになります。自分で決めたい時は「生活」の設定で「聖杯戦争に専念」「日常生活を優先」を選べます。</li>
   <li>マスターの<b>役職</b>（土地の管理者・傭兵・研究者 など）は、魔力や情報収集などにボーナスを与えます（開幕のログで表示）。</li>
 </ul>
 <h3>選択と決断</h3>
@@ -1249,15 +1397,15 @@ ${ARTS_TABLE}
   <li>痕跡調査・気配探りの方針は<b>偵察</b>に統合されました。</li>
   <li>得意な<b>地形・天候</b>、押さえた霊地、自分の拠点で戦うと有利です（<b>地の利</b>）。</li>
   <li>観察・策謀が高いマスターや、土地の管理者・傭兵は<b>情報網</b>で敵の居場所をつかみやすく、好戦的・自信過剰な陣営は索敵にこだわります。</li>
-  <li>時間帯が終わるたびに再生が止まります（≡ メニューの「検証」で切り替え可）。方針や決断を確認して「次へ」で進みます。</li>
+  <li>時間帯が終わるたびに再生が止まります（≡ メニューの「検証」で切り替え可）。方針や決断を確認して「再生」で進みます。</li>
   <li>用語の横の<b>？</b>を押すと、ゲームの中での意味が表示されます。</li>
   <li><b>手帳の「指南」</b>（「メモ」ボタンから）：今の状況を数値で見られます（魔力があと何日持つか・撤退の成功率・敵ごとの「正面で勝つ見込み」「奇襲の成功」「判明度」）。おすすめの決断と、聖杯戦争の心得、前回のスコアの振り返りもあります。</li>
   <li><b>おすすめの決断</b>：決断タブの先頭に「★おすすめ」として、今の状況に合った決断が理由つきで並びます。時間帯の終わりには、英霊（情報のことは同行者）が成功しやすい行動を数値の見込みつきで教えてくれます。</li>
   <li><b>記録タブ</b>：英霊図鑑（No.1xxxセイバー〜No.8xxxエクストラ）・装備図鑑・エンディング・実績・スコア（このブラウザの上位10件）。遊ぶたびに引き継がれます。</li>
-  <li><b>装備</b>：マスターは武器・防具・礼装2つと道具袋を持ちます（情報タブの「陣営」で確認）。レアリティは 並→良品→逸品→秘宝→伝説。決断の「装備を整える」「道具を使う」で入れ替え・使用、「礼装を作る」（魔術師・工作）、「英霊に道具を作らせる」（キャスター）、「武器を鍛えてもらう」（鍛冶の心得がある英霊）、「調達する」（財産・伝手）で増やせます。マスターの作成はマスターの手が、英霊の作成は英霊の手が塞がるので、別行動と組み合わせると効率的です。</li>
+  <li><b>装備</b>：マスターは武器・防具・礼装2つと道具袋を持ちます（情報タブの「陣営」で確認）。レアリティは 並→良品→逸品→秘宝→伝説。決断「支度を整える」の【装備】【道具】で入れ替え・使用、【作る】（礼装を作る＝魔術師・工作／英霊に作らせる＝キャスター／武器を鍛えてもらう＝鍛冶の心得がある英霊）と【調達】（財産・伝手）で増やせます。マスターの作成はマスターの手が、英霊の作成は英霊の手が塞がるので、別行動と組み合わせると効率的です。</li>
   <li><b>クラスの得意</b>：英霊は一日目の夕方に、自分の得意を語ってくれます。アーチャーは近くの敵を先に見つけ（決断「高所から見張る」）、ライダーは2区画進めて（「騎乗で駆け抜ける」）、アサシンは偵察が強く（「気配を消して偵察」）、キャスターは使い魔が多く見つかりにくく、陣地や道具を作れます。バーサーカーは「狂化を解き放つ」。</li>
   <li><b>キャラメイク</b>：タイトル画面の「主人公を作る」か、≡ メニューの「検証」から。ダイスを振ってキャラシート（生まれ・魔術回路・能力・役割・追加ロール・スキル・運命・内面）を埋め、自分だけの主人公を作れます。振り直しは3回まで（運がB以上なら4回）、どこにもAが出なければ1つだけAにできます。完成したら、選んだ英霊の元のマスターと入れ替わって参加します。各段階の「天の声を聞く」で、項目の意味と出た結果への一言が聞けます。名前は日本人風／出身地に合わせるから選べ、容姿・願い・来歴は下書きが自動で入ります（消して書き換えられます）。</li>
-  <li><b>フキダシボタン</b>（再生ボタンの並び）：時間帯の区切りで再生が止まった時（ボタンが金色に光ります）に、自分の英霊に「相談する」（状況に応じた助言）・「話しかける」（日常会話）・「様子を見る」（独り言）。英霊の口調で話します。1日6回まで（その日最初の会話で絆+1）。話しすぎたり、続けて押しすぎたりするとツッコミが入ります。</li>
+  <li><b>フキダシボタン</b>（右下の「…」の中）：時間帯の区切りで再生が止まった時（「…」が光ります）に、自分の英霊に「相談する」（状況に応じた助言）・「話しかける」（日常会話）・「様子を見る」（独り言）。英霊の口調で話します。1日6回まで（その日最初の会話で絆+1）。話しすぎたり、続けて押しすぎたりするとツッコミが入ります。</li>
   <li><b>宝具の真名解放</b>：英霊の真名を知っていて絆が「協調」以上（真名を明かしていない英霊なら「信頼」以上）になると、英霊が宝具の性質を語り、使いどころを主に委ねてくれます。以後、英霊は主の命令か、追い詰められた時にだけ宝具を使います。決断「宝具の真名解放を命じる」（次の戦い・1日以内）か、戦い方の指示「宝具の真名解放を命じる」で使わせます。対人宝具は一騎打ちで、対軍・対城宝具は乱戦で強く、街中で範囲の宝具を使うと騒ぎが大きくなります。</li>
   <li>聖杯戦争が終わると、主人公の結末（<b>エンディング</b>）と後日談が表示されます。</li>
 </ul>
@@ -1265,7 +1413,7 @@ ${ARTS_TABLE}
 <ul>
   <li>聖杯戦争の開幕時、英霊に最初にかける言葉を選びます（「願いは？」「真名は？」「何者だ？」「よろしく」「令呪で従わせる」）。英霊ごとに反応が違い、<b>絆の初期値が大きく変わります</b>。「真名は？」に名乗りたがりの英霊は答え、隠したがる英霊は嫌がります。令呪で従わせれば真名も言わせられますが、絆は大きく下がります。</li>
   <li>状況が変わると<b>重大な選択</b>が提示されます：協定の申し出（「申し出」を「都度選ぶ」にした場合）、強敵の正体判明（決戦を挑む／避ける／手を組む）、主従の危機（令呪で従わせる／腹を割って話す）、願いの衝突、監督役の討伐令、英霊を失った後の身の振り方、はぐれサーヴァントとの再契約、監督役への疑念（告発／取引）。</li>
-  <li>選択肢の画面は「ログを見てから選ぶ」で一旦閉じられます。もう一度「次へ」を押すと再び表示されます。</li>
+  <li>選択肢の画面は「ログを見てから選ぶ」で一旦閉じられます。もう一度「再生」か文章を押すと、再び表示されます。</li>
 </ul>
 <h3>監督役</h3>
 <ul>
@@ -1302,8 +1450,8 @@ ${ARTS_TABLE}
 </ul>
 <h3>ログの読み方</h3>
 <ul>
-  <li>「1ターン進行」で生まれたログは、すぐには全部出ません。<b>次へ</b>で1件ずつ、<b>区切りまで</b>で1つの状況（交戦や移動など）の終わりまで、<b>すべて表示</b>で残りを一気に表示します。</li>
-  <li><b>自動再生</b>をONにすると自動で進みます。「読書ペース」「ゆっくり読む」は文章の長さに合わせて待ち時間が伸びます（長い地の文はじっくり、短い台詞はテンポよく）。ONのまま次のターンを進めると、そのまま自動で流れます。</li>
+  <li>「1ターン進行」で生まれたログは、すぐには全部出ません。<b>文章を押す</b>と1件ずつ、「…」の<b>区切りまで</b>で1つの状況（交戦や移動など）の終わりまで、<b>すべて表示</b>で残りを一気に表示します。</li>
+  <li><b>自動再生</b>をONにすると自動で進みます。「読書ペース」「ゆっくり読む」は文章の長さに合わせて待ち時間が伸びます（長い地の文はじっくり、短い台詞はテンポよく）。ONのまま次のターンを進めると、そのまま自動で流れます。<b>読み終えたら、ログをタップすると待たずに次の行へ進めます。</b>区切り・見出しなど決まった形の行は、待たずに続けて出ます。</li>
   <li>点線の区切りは「1つの状況の終わり」、金色の帯は「昼／夜フェーズの終わり」です。「内部数値」ONでは、そこまでの霊基・魔力・令呪などの増減が併記されます。</li>
   <li>陣営カードと戦域図は、区切りが表示された時点の状態で更新されます（ログより先に結果が見えないように）。</li>
   <li>ログを上にさかのぼって読んでいる間は自動で下へ飛びません。「▼ 新しいログ」を押すと最新へ戻ります。</li>
@@ -1343,6 +1491,7 @@ function init() {
   } else fillSamples();
   if (st.opt) { Object.assign(app.opt, st.opt); delete app.opt.logMine; }
   if (!st.optV2) { app.opt.stats = true; saveStore({ opt: app.opt, optV2: true }); } // 内部数値は既定で表示（真名は別）
+  if (!st.optV3) { app.opt.foldDaily = false; saveStore({ opt: app.opt, optV3: true }); } // 日常の場面は省略しない（作者 12-17：聖杯戦争の追体験）。まとめたい人は設定で
   if (st.policy) app.policy = POLICIES[st.policy] ? st.policy : '自動'; // 統合された方針（痕跡調査・気配探り）は自動に戻す
   if (st.diplomacy) app.diplomacy = st.diplomacy;
   if (st.life) app.life = st.life;
@@ -1355,7 +1504,10 @@ function init() {
   if (st.pairing) { app.pairing = st.pairing; app.pairShuffle = st.pairShuffle || 0; }
   if (st.difficulty) app.difficulty = st.difficulty;
   if (st.speed) app.speed = st.speed;
-  if (st.mapSmall) { $('miniMapCard').classList.add('collapsed'); $('btnMapToggle').textContent = '地図を大きく'; }
+  app.classic = !!st.classic;
+  applyLayout();
+  if (TEXT_SIZES[st.textSize]) app.textSize = st.textSize;
+  applyTextSize();
   if (st.balance) $('balanceSelect').value = st.balance;
   if (st.areaCount !== undefined) $('areaCountSelect').value = st.areaCount;
   if (st.mapMode) $('mapModeSelect').value = st.mapMode;
@@ -1380,12 +1532,14 @@ function init() {
       quickStart();
     }, 350);
   };
-  if (hasSave('auto')) {
+  const last = saveInfo('auto');
+  if (last) {
     const c = $('btnTitleContinue'); c.hidden = false;
+    c.textContent = `つづきから（第${last.day}日・${last.slot}${last.over ? '・終結' : ''} ／ ${last.master}）`;
     c.addEventListener('click', (e) => {
       e.stopPropagation();
       const t = $('titleScreen'); t.classList.add('leaving');
-      setTimeout(() => { t.hidden = true; if (!loadDirect('auto')) startPlay(); }, 350);
+      setTimeout(() => { if (loadDirect('auto')) t.hidden = true; else t.classList.remove('leaving'); }, 350); // 開けない時は、黙って新しいゲームを始めずタイトルに残る
     });
   }
   $('titleScreen').addEventListener('click', start);

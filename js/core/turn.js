@@ -13,6 +13,8 @@ import { GENERIC_DIALOGUE } from '../data/templates.js';
 import { registerChoice, queueDecision } from './choices.js';
 import { bondTier, wishCompat, isProud, BOND_HOOKS } from './bond.js';
 import { reactLine } from './way.js';
+import { actIdx, actTurns } from './act.js'; // 物語の背骨（S1）
+import { ACT_RULES } from '../data/act.js';
 import { isBerserkServant, secondOf } from './dialogue.js';
 
 const meOf = (state) => state.factions.find((f) => f.id === state.playerId);
@@ -43,7 +45,7 @@ function condOne(state, f, c) {
   if (s === 'ライブの後') return (f.live?.count || 0) >= 1;
   if (s === '先の人格が健在') return !f.personaUsed; // 管鮑の交わり：鮑叔と交代する前（管仲が表に立っている）
   if ((m = s.match(/^マスターの戦闘力[:：](\d+(?:\.\d+)?)以上$/))) return TURN_HOOKS.masterPower ? TURN_HOOKS.masterPower(f, null) >= +m[1] : null;
-  if ((m = s.match(/^(\d+)日目以降$/))) return state.turn >= +m[1];
+  if ((m = s.match(/^(\d+)日目以降$/))) return state.act && f.id === state.playerId ? actIdx(state) >= 2 : state.turn >= +m[1]; // S1：主人公は「何日目」でなく「中間点まで物語が進んだか」で見る
   if ((m = s.match(/^絆[:：](.+)$/))) { const i = TIERS.indexOf(m[1].trim()); return i < 0 ? null : TIERS.indexOf(bondTier(f.bond)) >= i; }
   if (s === '真名の後') return f.selfKnown !== false;
   if (/^(筆談のあと|言葉を交わせる)/.test(s)) return !(f.servant.mask && Object.keys(f.servant.mask).length) || !!f.voiceFound;
@@ -71,7 +73,7 @@ export function genericType(f) {
 /** この英霊の転機（{ src: 'own'|'generic', type, data }） */
 export function turnOf(f) {
   const own = f.servant.turn;
-  if (own && Object.keys(own.options || {}).length) return { src: 'own', type: null, data: own };
+  if (own && Object.keys(own.options || {}).length && !f.turn?.generic) return { src: 'own', type: null, data: own }; // generic：中間点で固有の条件が合わず、共通の型にした（S1）
   const type = f.turn?.type || genericType(f);
   const G = TURN_TYPES[type];
   return { src: 'generic', type, data: { ...G, options: Object.fromEntries(Object.entries(G.options).map(([k, o]) => [k, { key: k, ...o }])), after: { lines: {}, ending: G.ending || {} } } };
@@ -87,14 +89,19 @@ function tick(state, f, api, isMe) {
   if (!f.alive || !f.masterAlive || f.retired || f.split || f.hidden) return;
   const t = (f.turn ||= { done: false, marks: [], log: [] });
   if (t.sid !== f.servant.id) { f.turn = { done: false, marks: [], log: [], sid: f.servant.id }; return; } // 再契約した英霊とは、また一から
-  if (t.done || t.queued || state.turn > T.maxDay) return;
-  const own = !!f.servant.turn;
+  const ai = isMe ? actIdx(state) : -1; // 物語の背骨（S1）：主人公の転機は中間点で必ず1回（幕を持たない古い状態は今まで通り）
+  if (t.done || t.queued || (ai < 0 && state.turn > T.maxDay)) return;
+  if (ai >= 0 && ai < 2) return; // 中間点より前には来ない
+  const own = !!f.servant.turn && !t.generic;
   if (!own && !canSpeak(f)) return; // 共通の型は、言葉を交わせる英霊だけ
   const tv = turnOf(f); const when = tv.data.when || [];
-  if (!when.some((c) => /日目以降$/.test(c)) && state.turn < T.minDay) return;
-  if (!condAll(state, f, when).ok) return;
-  if (!state.rng.chance(T.chance)) return;
-  t.type = tv.type;
+  if (ai < 0 && !when.some((c) => /日目以降$/.test(c)) && state.turn < T.minDay) return;
+  if (!condAll(state, f, when).ok) {
+    // 中間点で、英霊固有の転機の条件が合わないまま1手番：共通の型で転機を迎える
+    if (ai >= 2 && own && (ai > 2 || actTurns(state) >= ACT_RULES.mid.maxTurns - 1) && canSpeak(f)) { t.generic = true; t.type = genericType(f); } // 中間点の終わりまで固有の条件を待つ
+    else return;
+  } else if (ai < 0 && !state.rng.chance(T.chance)) return;
+  if (!t.generic) t.type = tv.type;
   if (isMe) { t.queued = true; queueDecision(state, { kind: 'servantTurn' }); return; }
   // NPC陣営：令呪を使う選択は選ばない。絆がいちばん深まる選択を（同じなら先に書いたもの）
   const opts = shownOptions(state, f, tv.data).filter((o) => ![].concat(o.fx || []).some((x) => /^令呪/.test(String(x))));
@@ -126,7 +133,7 @@ export function applyFx(state, f, list = [], api, why = '転機') {
     else if (/^切り札[:：]使える$/.test(s)) { t.trumpOpen = true; out.push(s); } // 宝具効果.切り札 の一度きりの宝具が使えるようになる
     else if ((m = s.match(/^印[:：](.+)$/))) { if (!t.marks.includes(m[1].trim())) t.marks.push(m[1].trim()); out.push(s); }
     else if ((m = s.match(/^ルート\.(盟約|孤高|破壊|絆)([+-]\d+)$/))) { f.route ||= { 盟約: 0, 孤高: 0, 破壊: 0, 絆: 0 }; f.route[m[1]] += num(m[2]); out.push(s); }
-    else if ((m = s.match(/^スキル\.(.+?)[:：]失う$/))) { const sv = own(state, f); const n = sv.skills.length; sv.skills = sv.skills.filter((k) => !k.name.startsWith(m[1])); out.push(n !== sv.skills.length ? s : `${s}（そのスキルは無い）`); }
+    else if ((m = s.match(/^スキル\.(.+?)[:：]失う$/))) { const sv = own(state, f); const n = sv.skills.length + (sv.uniques || []).length; sv.skills = sv.skills.filter((k) => !k.name.startsWith(m[1])); if (sv.uniques) sv.uniques = sv.uniques.filter((u) => !u.includes(m[1])); out.push(n !== sv.skills.length + (sv.uniques || []).length ? s : `${s}（そのスキルは無い）`); } // 同じ名前の「固有:」も失う（マリウスの在りし日の栄光）
     else if ((m = s.match(/^スキル\.(.+?)[=＝]([A-EＡ-Ｅ]|EX)$/))) { const sv = own(state, f); const r = m[2].normalize('NFKC'); const k = sv.skills.find((x) => x.name.startsWith(m[1])); if (k) { sv.skills = sv.skills.map((x) => (x === k ? { ...x, rank: r, value: RANK_V[r] ?? x.value } : x)); out.push(s); } else bad.push(s); }
     else if (/^固有台詞[:：]使わない$/.test(s)) { const sv = own(state, f); sv.dialogueParts = {}; sv.logs = {}; out.push(s); }
     else if (/^宝具効果[:：]失う$/.test(s)) { own(state, f).npEffect = {}; out.push(s); }

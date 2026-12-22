@@ -18,7 +18,7 @@ import { deployField, fieldKind } from './skillFx.js';
 import { frelAdd, pactOf, createPact } from './bond.js';
 import { queueDecision } from './choices.js';
 import { resolveRelation } from './dialogue.js';
-import { isBrave } from './signature.js';
+import { isBrave, mindGuard, mindGuardName } from './signature.js';
 const gloryResist = (o) => (o?.servant?.skills || []).some((k) => /^(在りし日の栄光|パニックカット)/.test(k.name)); // 精神干渉・動揺に強い
 import { hasFounding } from './skillFx.js';
 
@@ -118,9 +118,9 @@ export function charmChance(f, o, mul = 1) {
 }
 function tryCharm(state, f, o, mul, api, inTheater) {
   if (!o?.alive || !o.masterAlive || o === f) return false;
-  if (isBrave(o) || hasFounding(o)) { // 勇猛：魅了が効かない／建国の相：カリスマを打ち消す（一度だけ描写）
+  if (mindGuard(o) || hasFounding(o)) { // 勇猛：魅了が効かない／建国の相：カリスマを打ち消す（一度だけ描写）
     const k = `brave:${o.id}`; const lv = liveOf(f); lv.braveSeen ||= [];
-    const why = isBrave(o) ? '勇猛：懐柔（魅了）が効かない' : '建国の相：カリスマを打ち消す（懐柔が効かない）';
+    const why = mindGuard(o) ? `${mindGuardName(o)}：懐柔（魅了）が効かない` : '建国の相：カリスマを打ち消す（懐柔が効かない）';
     if (!lv.braveSeen.includes(k)) { lv.braveSeen.push(k); api.log(state, 'narr', `{{S:${o.id}}}は、劇場の熱狂にも眉ひとつ動かさなかった。`, why, { factions: [f.id, o.id] }); }
     return false;
   }

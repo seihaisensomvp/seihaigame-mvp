@@ -1,7 +1,11 @@
+import { motiveLabel } from '../core/motive.js';
+import { tieLabel } from '../core/crossing.js';
+import { relStage } from '../core/finale.js';
+import { DECISION_TEXT } from '../data/talk.js';
 // =============================================================
 // views.js — 表示用の部品（state を受け取って HTML 文字列を返すだけ）
 // =============================================================
-import { LEYLINE, POLICIES, INTEL, STRATEGY, PPD as PPD_V, OVERSEER, ACTIVITY } from '../data/rules.js';
+import { LEYLINE, POLICIES, INTEL, STRATEGY, PPD as PPD_V, OVERSEER, ACTIVITY, PLAYBACK_SPEEDS } from '../data/rules.js';
 import { liveRows } from '../core/live.js';
 import { OVERSEER_GEN } from '../data/overseer.js';
 import { stanceOf, bountyMaxOf } from '../core/overseer.js';
@@ -19,7 +23,7 @@ import { classProfileText } from '../core/classes.js';
 import { affStage, affOf, willTier, fixOn } from '../core/drama.js';
 import { FORT } from '../data/drama.js';
 import { supportOf, frontPower } from '../core/formation.js';
-import { aptitudes, rankLetter } from '../core/masterSheet.js';
+import { aptitudes, rankLetter, speechOf } from '../core/masterSheet.js';
 import { PERKS } from '../data/masterSheet.js';
 import { ITEMS, RARITY } from '../data/equipment.js';
 import { GLOSSARY } from '../data/glossary.js';
@@ -28,10 +32,12 @@ import { artLabel, aptStatus, artSeenOf } from '../core/arts.js';
 import { wayOf, tendencyOf, wayDebug, WAYS } from '../core/way.js';
 import { initiativeOf, temperOf } from '../core/pressure.js';
 import { vowLabel, vowDebug, VOW_TYPES } from '../core/vow.js';
+import { stanceLabel } from '../core/stance.js';
 import { wishLabel, wishDebug } from '../core/wish.js';
 import { turnLabel, turnDebug, TURN_FX_HELP, TURN_WHEN_HELP } from '../core/turn.js';
 import { rulerLabel } from '../core/ruler.js';
 import * as CMD from '../core/command.js';
+import { actTitle, actDebug } from '../core/act.js'; // 物語の背骨：幕（S1）
 import * as SK from '../core/skills.js'; // 技能・特技・英霊の得意技能
 import { PRESSURE_TEXT } from '../data/way.js';
 import { PRESSURE } from '../data/rules.js';
@@ -85,15 +91,23 @@ export function servantLabelOf(s, stage, own = false) {
 export const servantLabel = (f, stage, own = false) => servantLabelOf(f.servant, stage, own);
 
 /** 文中の {{S:F3}} を、いまの判明段階の呼び名にする（あらすじ・振り返り用・HTMLエスケープ済み） */
-export function namesNow(state, text) {
-  return esc(String(text ?? '').replace(/⟪\/?L⟫/g, '')).replace(/\{\{S:(F\d+)\}\}/g, (m, fid) => {
+export function namesNow(state, text, who = null) { // who：書かれた時の英霊 { 陣営id: { sv, st } }。契約し直して英霊が替わっていたら、当時の英霊の名前で出す
+  return rubyHtml(esc(String(text ?? '').replace(/⟪\/?L⟫/g, ''))).replace(/\{\{S:(F\d+)\}\}/g, (m, fid) => {
     const f = state.factions.find((x) => x.id === fid); if (!f) return m;
+    const w = who?.[fid]; const old = w && w.sv && w.sv !== f.servant.id && state.servantById?.[w.sv];
+    if (old) return `<b class="sv-name">${esc(servantLabelOf(old, w.st ?? 3, fid === state.playerId))}</b>`;
     return `<b class="sv-name">${esc(servantLabelOf(f.servant, viewerStage(state, fid), fid === state.playerId))}</b>`;
   });
 }
 
+/** ルビ：青空文庫と同じ書き方「｜漢字《よみ》」（先頭の「｜」が要る。「《噂の断片》」のような今ある括弧はそのまま）。STYLE.md 5-2 */
+const RUBY = /｜([^｜《》\n]+)《([^《》\n]+)》/g;
+export const rubyHtml = (html) => String(html).replace(RUBY, '<ruby>$1<rt>$2</rt></ruby>');
+/** 文字だけで写す時（コピー・あらすじ）：「漢字（よみ）」に */
+export const rubyPlain = (text) => String(text).replace(RUBY, '$1（$2）');
 /** ログ本文中の {{S:F3}} を、そのログ時点の段階で名前に置き換える */
 function renderNames(html, e, state, opt) {
+  html = rubyHtml(html);
   html = html.replace(/⟪L⟫/g, '<span class="lore-text">').replace(/⟪\/L⟫/g, '</span>'); // 英霊が語る来歴・夢で見た記憶
   return html.replace(/\{\{S:(F\d+)\}\}/g, (m, fid) => {
     const f = state.factions.find((x) => x.id === fid);
@@ -107,7 +121,7 @@ function renderNames(html, e, state, opt) {
   });
 }
 
-export const namesNowText = (text, state) => namesNow(state, text).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
+export const namesNowText = (text, state) => namesNow(state, rubyPlain(text)).replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"');
 
 // ---------- 状態行 ----------
 export function statusLine(state, pending = false) {
@@ -264,9 +278,10 @@ function playerGroups(state, f, opt, { bars, tagHtml }) {
     G.bond.push(R('英霊の願い', f.selfKnown === false ? '<span class="unknown">（真名を明かすまで語らない）</span>' : esc(f.servant.wish || '（語らない）')));
     G.bond.push(R('マスターの願い', esc(f.master.wish || '（未設定）')));
     if (f.id === state.playerId) {
+      if (state.act) G.bond.push(R('今の幕', `<b>${esc(actTitle(state))}</b>${state.act.hist.length > 1 ? `<br><small>${state.act.hist.slice(0, -1).map((h) => esc(actTitle(state, h.idx ?? ['summon', 'contact', 'mid', 'trial', 'final', 'end'].indexOf(h.key)))).join(' → ')} → 今</small>` : ''}`));
       G.bond.push(R('流儀', `<b>${esc(wayOf(f.master))}</b>：${esc(WAYS[wayOf(f.master)].short)}<br><small>決断の傾向：${esc(tendencyOf(f).join('・') || 'まだはっきりしない')}。流儀に沿った決断で絆が深まり、貫いてきたマスターは土壇場で踏みとどまる。傾向がはっきりすると、選べることが増える</small>`));
       if (f.alive) G.bond.push(R('主導権', `${esc(initiativeOf(f) ? PRESSURE_TEXT.initiative[initiativeOf(f)] : PRESSURE_TEXT.calm)}${f.way?.promise != null ? `<br><small>英霊との約束：あと${Math.max(0, f.way.promise - state.phaseIndex)}時間帯のうちに、英霊どうしで戦う</small>` : ''}`));
-      G.bond.push(...labelRow('誓い', vowLabel(state, f)), ...labelRow('裁定者', rulerLabel(state, f)), ...labelRow('転機', turnLabel(state, f)), ...labelRow('願い', wishLabel(state, f)));
+      G.bond.push(...labelRow('日常', stanceLabel(state, f)), ...labelRow('誓い', vowLabel(state, f)), ...labelRow('裁定者', rulerLabel(state, f)), ...labelRow('転機', turnLabel(state, f)), ...labelRow('願い', wishLabel(state, f)));
     }
     G.bond.push(R('好む方針', esc(taste.like.join('・') || '-')), R('嫌う方針', esc(taste.dislike.join('・') || '-')));
     if (state.lover) { const [k, id] = state.lover.split(':'); const t = state.factions.find((x) => x.id === id); if (t) G.bond.push(R('恋人', esc(k === 'M' ? t.master.name : id === f.id ? '自分の英霊' : labelFor(state, state.playerId, t)), '親愛')); }
@@ -297,6 +312,7 @@ function playerGroups(state, f, opt, { bars, tagHtml }) {
       if (pk.length) M.push(R('パーク', esc(pk.join('・')), 'パーク'));
       if (f.master.sheet.fate) M.push(R('運命', esc(`${f.master.sheet.fate.type}${f.master.sheet.fate.detail.length ? `（${f.master.sheet.fate.detail.join('・')}）` : ''}`), '運命'));
       if (f.master.sheet.archetypes.length || f.master.sheet.extraRoles.length) M.push(R('人となり', esc([...f.master.sheet.extraRoles, ...f.master.sheet.archetypes].join('・'))));
+      if (f.id === state.playerId) M.push(R('話し方', esc(speechOf(f.master)))); // 話し方の型（作者 OK 12-17。本性は見せない）
       const fs = Object.keys(f.fearSeen || {});
       if (fs.length) M.push(R('苦手なもの', esc(fs.join('・'))));
     }
@@ -539,6 +555,10 @@ export function isFlavor(e) {
 export function isLogVisible(e, state, opt) {
   if (e.kind === 'system' && !opt.logDetail) return false;
   if (opt.noFlavor && isFlavor(e)) return false;
+  if (e.byAct) return false; // 幕が変わる夜の章の終わり（幕の見出しが代わり）
+  if (e.fold) return false; // 今日の二人にまとめた場面（1日の終わりの1枚で読む・⑤）
+  if (e.noted && !opt.logDetail) return false;
+  if (sysHidden(e, opt)) return false; // 要点で読む：仕組みの行は時間帯の終わりの1行に（⑥-A・作者 12-15） // 情報だけの行：「手帳に書き留めた」の1行で代わりに見せる（S4-B）
   if (e.quiet && !opt.quietFull) return false; // 静かな時間帯の細かいログ（1行の要約で代わりに見せる）
   if (!opt.spoiler && !observerMode(state) && e.factions && !e.factions.includes(state.playerId)) return false;
   return true;
@@ -551,6 +571,17 @@ export function observerMode(state) {
 }
 const otherView = (e, state) => e.factions && !e.factions.includes(state.playerId);
 
+/**
+ * 最高潮の回収の読む速さ：段落ごとに、前の段落を読み終えた頃に次を出す。{ at:[各段落が出る時刻ms], total:全部を読み終えるまでms }
+ * 「ゆっくり読む」はその速さで、それ以外（固定の秒数・速め も）は読書ペースで（最高潮は読み飛ばさせない）
+ */
+export function recallPace(e, pace) {
+  const sp = pace === 'ゆっくり読む' ? PLAYBACK_SPEEDS.ゆっくり読む : PLAYBACK_SPEEDS.読書ペース;
+  const len = (t) => String(t).replace(/\{\{S:F\d+\}\}/g, '英霊名英霊名').replace(/\n/g, '').length;
+  const at = []; let t = 0;
+  for (const p of [e.text, ...(e.lines || [])]) { at.push(t); t += Math.round(sp.base + len(p) * sp.perChar); }
+  return { at, total: t };
+}
 /** ログ1件分のHTML */
 export function logEntryHtml(e, state, opt, isNew = false) {
   const anim = isNew ? ' is-new' : '';
@@ -561,7 +592,8 @@ export function logEntryHtml(e, state, opt, isNew = false) {
     const sum = opt.stats && lines.length
       ? `<ul class="sep-summary">${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`
       : (opt.stats && e.level !== 'situation' ? '<div class="sep-summary none">（変化なし）</div>' : '');
-    return `<div class="log-sep ${e.level}${spoil}${anim}" role="separator"><span>${esc(e.text)}</span>${sum}</div>`;
+    const dg = e.level === 'phase' && keyOnlyOn(opt) ? slotDigest(state, e) : '';
+    return `<div class="log-sep ${e.level}${spoil}${anim}" role="separator"><span>${esc(e.text)}</span>${dg ? `<div class="sep-digest">${esc(dg)}</div>` : ''}${sum}</div>`;
   }
   const detail = opt.logDetail && e.detail ? `<span class="log-detail">└ ${esc(e.detail)}</span>` : '';
   if (e.kind === 'reveal') {
@@ -573,19 +605,61 @@ export function logEntryHtml(e, state, opt, isNew = false) {
       ${detail}</div>`;
   }
   const mine = e.factions?.includes(state.playerId) ? ' mine' : '';
+  if (e.kind === 'act') { // 幕の見出し（S1）：章扉より一段大きく
+    const ln = (e.lines || []).map((l) => `<p class="act-text">${renderNames(esc(l), e, state, opt)}</p>`).join('');
+    return `<div class="log-act${spoil}${anim}" role="heading" aria-level="2"><div class="act-title">―― ${esc(e.text)} ――</div>${ln}${detail}</div>`;
+  }
+  if (e.kind === 'recall') { // 最高潮の回収：まとまり1つ・行ごとに改行・段落の間を少し空ける（金色の細い線）。新しく出た時は、段落を1つずつ読む速さで出す
+    const at = isNew && !opt.bulk ? recallPace(e, opt.pace).at : null;
+    const para = (t, i) => { const sp = /^\{\{S:F\d+\}\}：/.test(t); return `<p class="rc-${sp ? 'speech' : 'line'}${at ? ' rc-in' : ''}"${at ? ` style="animation-delay:${at[i]}ms"` : ''}>${renderNames(esc(t), e, state, opt).replace(/\n/g, '<br>')}</p>`; };
+    return `<div class="log-recall${mine}${spoil}${anim}">${[e.text, ...(e.lines || [])].map(para).join('')}${detail}</div>`;
+  }
   if (e.kind === 'chapterEnd') {
     const pts = (e.lines || []).map((l) => `<li>${renderNames(esc(l), e, state, opt)}</li>`).join('');
     return `<div class="log-chapter-end${spoil}${anim}"><div class="ce-title">${esc(e.text)}</div><div class="ce-label">今日のまとめ</div><ul>${pts}</ul>${e.hook ? `<p class="ce-hook">${esc(e.hook)}</p>` : ''}<p class="ce-note">― ここで中断しても大丈夫です（オートセーブされます）―</p>${detail}</div>`;
   }
+  if (e.kind === 'today') { // 今日の二人（⑤）：場面の名前＋最後の1行。押すと全部読める
+    const nm = (t) => renderNames(esc(t), e, state, opt);
+    const pts = (e.scenes || []).map((c) => `<li><span class="td-name">${esc(c.title)}</span>　${nm(c.last)}</li>`).join('');
+    const full = (e.scenes || []).map((c) => `<div class="td-scene"><div class="td-head">${esc(c.title)}</div>${c.lines.map((l) => `<p class="td-line${l.sp ? ` td-${l.sp}` : ''}">${nm(l.t)}</p>`).join('')}</div>`).join('');
+    return `<div class="log-today${spoil}${anim}"><div class="td-title">${esc(e.text)}<small>（${(e.scenes || []).length}つの場面）</small></div><ul>${pts}</ul><details class="td-more"><summary>▶ ひらいて読む</summary>${full}</details>${detail}</div>`;
+  }
   if (e.kind === 'interlude') {
     return `<div class="log-interlude${spoil}${anim}"><span>${esc(e.text)}</span>${detail}</div>`;
   }
+  const vs = sysVoice(e) ? ' v-sys' : '';
+  if (e.kind === 'ending' && /^【[^】]+】\s*/.test(e.text || '')) { // 結末の見出し（進行）と本文（語り）を分ける（語り部 段階1）
+    const m = e.text.match(/^(【[^】]+】)\s*([\s\S]*)$/);
+    return `<div class="log-entry ending${mine}${spoil}${anim}"><div class="v-title">${esc(m[1])}</div>${renderNames(esc(m[2]), e, state, opt).replace(/\n/g, '<br>')}${detail}</div>`;
+  }
+  if (e.kind === 'overseer' && /^監督役.{0,12}通達：/.test(e.text || '') && /――「/.test(e.text)) { // 通達（進行）と監督役の言葉（人物の声）を分ける
+    const k = e.text.indexOf('――「');
+    return `<div class="log-entry overseer-split${mine}${spoil}${anim}"><p class="log-entry v-sys">${renderNames(esc(e.text.slice(0, k)), e, state, opt)}</p><p class="log-entry overseer">${renderNames(esc(e.text.slice(k + 2)), e, state, opt)}</p>${detail}</div>`;
+  }
   const cls = e.kind === 'header' ? `header ${e.phase} slot-${{ 朝: 'morning', 昼: 'noon', 夕: 'evening', 夜: 'night' }[e.slot] || 'none'}` : e.kind === 'talk' ? `talk ${e.speaker || 'narr'}` : e.kind === 'bond' ? `bond ${e.up === false ? 'down' : ''}` : e.kind;
-  let body = renderNames(esc(e.text), e, state, opt);
+  let src = '';
+  let text = e.text;
+  const sm = typeof text === 'string' && (text.match(/^([\s\S]*?)（(情報源：[^（）]+)）$/) || (e.kind === 'growth' && text.match(/^([\s\S]*?)（(連携 [●○]+)）$/))); // 情報源・連携の段階は進行の小さな札に
+  if (sm) { text = sm[1]; src = `<span class="v-src">${esc(sm[2])}</span>`; }
+  let body = renderNames(esc(text), e, state, opt);
   if (opt.glossary !== false && !isFlavor(e) && !['header', 'status'].includes(e.kind)) body = annotate(body);
   body = body.replace(/\n/g, '<br>'); // 改行（お出かけなど、場面ごとに区切る文）
+  if (e.kind === 'decision' && e.scene) body += `<span class="dec-scene">${renderNames(esc(e.scene), e, state, opt).replace(/\n/g, '<br>')}</span>`; // 遭遇の場面の入り
   const lines = (e.lines || []).length ? `<ul class="log-lines">${e.lines.map((l) => `<li>${renderNames(esc(l), e, state, opt)}</li>`).join('')}</ul>` : '';
-  return lines ? `<div class="log-entry ${cls}${mine}${spoil}${anim}">${body}${lines}${detail}</div>` : `<p class="log-entry ${cls}${mine}${spoil}${anim}">${body}${detail}</p>`;
+  return lines ? `<div class="log-entry ${cls}${vs}${mine}${spoil}${anim}">${body}${src}${lines}${detail}</div>` : `<p class="log-entry ${cls}${vs}${mine}${spoil}${anim}">${body}${src}${detail}</p>`;
+}
+
+// ---------- 3つの声（語り部 段階1・docs/NARRATOR_DRAFT.md） ----------
+// 進行（ゲームで何が起きたか。灰色の帯）／語り部（それが主人公にとって何を意味するか）／人物の声（台詞・心の声）
+export const SYS_VOICE_KINDS = new Set(['status', 'move', 'clue', 'pref', 'fuel', 'role', 'system', 'notes', 'bondsum', 'decided']);
+export function sysVoice(e) {
+  if (SYS_VOICE_KINDS.has(e.kind)) return true;
+  const t = typeof e.text === 'string' ? e.text : '';
+  if (e.kind === 'affection' && /^親愛：/.test(t)) return true;
+  if (e.kind === 'overseer' && /^監督役.{0,12}通達：/.test(t)) return true;
+  if (e.kind === 'climax' && /^【警告】/.test(t)) return true;
+  if (e.kind === 'growth' && /^【/.test(t)) return true;
+  return false;
 }
 
 export const LOG_MAX_DOM = 1500;
@@ -612,16 +686,89 @@ export function openingGroupHtml(state, opt, g) {
   const items = [...g.set].map((i) => logEntryHtml(state.log[i], state, opt)).join('');
   return `<details class="log-group"><summary>開幕時の情報とヒント（${g.set.size}件）― タップで開く／あとで「メモ」の手帳からも見られます</summary>${items}</details>`;
 }
+// ---------- 要点で読む（退屈さの改善⑥ 案A・作者OK 12-15） ----------
+// 情景・1手ずつの攻防・心の声・掛け声・姿の描写は「▷ くわしく読む（n行）」にしまい、大事な行だけを流す。
+// 流すもの：選択・勝負どころ・宝具・真名・令呪（important・cutin の行）・場面の結末（区切りの直前の1行）・選んだ直後の1行・
+//           それ以外の種類の行（区切り・見出し・絆・監督役・手がかり・最高潮・結末など）。開幕の前と、聖杯戦争の終結の後は全部流す。
+// 設定「要点で読む」（opt.keyOnly。既定オン）を切るか、「ログに計算根拠」なら今まで通り。
+export const MORE_KINDS = new Set(['narr', 'speech', 'thought', 'fix', 'appear']);
+// A：仕組みの行（手帳・絆の数字・決断の見出し・「各陣営が動いた」の区切り）は流さず、時間帯の終わりの区切りに1行で添える
+const SYS_KINDS = new Set(['notes', 'bondsum', 'decision-head']);
+const GENERIC_SEP = /^―― 各陣営が、それぞれに動いた ――$/;
+export const sysHidden = (e, opt) => keyOnlyOn(opt) && (SYS_KINDS.has(e.kind) || (e.kind === 'sep' && GENERIC_SEP.test(e.text || '')) || LESS_SYS(e));
+/** 進行の帯を減らす（作者 OK 12-16）：遭遇でない選択の「▶」・助言の数値・手がかり（時間帯の終わりの1行と手帳で読める） */
+const LESS_SYS = (e) => (e.kind === 'decided' && e.dk && !['encounter', 'meet3', 'talk3'].includes(e.dk)) || (e.kind === 'status' && e.detail === '助言の数値（進行）') || e.kind === 'clue';
+/** 時間帯の終わりの1行：その時間帯の手帳と絆の動き（「手帳：手がかり4・新しい決断2 ／ 主従の絆 47→57」） */
+export function slotDigest(state, e) {
+  const i = state.log.indexOf(e); if (i < 0) return '';
+  let a = i - 1; while (a >= 0 && !(state.log[a].kind === 'sep' && state.log[a].level === 'phase')) a--;
+  let b = i + 1; while (b < state.log.length && state.log[b].kind !== 'header') b++;
+  const mine = (x) => !x.factions || x.factions.includes(state.playerId);
+  const notes = {}; let b0 = null; let b1 = null;
+  for (let k = a + 1; k < b; k++) {
+    const x = state.log[k]; if (!mine(x)) continue;
+    if (x.kind === 'notes') {
+      const body = String(x.text).replace(/^――手帳に書き留めた：/, '').replace(/（.*$/, '');
+      for (const it of body.split('・')) { const m = it.match(/^(.*?)(\d*)$/); if (m[1]) notes[m[1]] = (notes[m[1]] || 0) + (+m[2] || 1); }
+    }
+    if (x.kind === 'bondsum') { const m = String(x.text).match(/絆\s*([\d.]+)→([\d.]+)/); if (m) { if (b0 == null) b0 = m[1]; b1 = m[2]; } }
+  }
+  const parts = [];
+  const nt = Object.entries(notes).map(([k, v]) => `${k}${v > 1 ? v : ''}`);
+  if (nt.length) parts.push(`手帳：${nt.join('・')}`);
+  if (b0 != null && Math.round(b0) !== Math.round(b1)) parts.push(`主従の絆 ${Math.round(b0)}→${Math.round(b1)}`);
+  return parts.join(' ／ ');
+}
+// D：大きな出来事の場面（脱落・マスターが倒れた・決戦・最高潮の回収・契約の引き継ぎ）は畳まない
+const bigEntry = (e) => ['recall', 'contract', 'ending'].includes(e.kind) || (e.kind === 'decision' && /倒れ|決戦|最後|強敵/.test(e.text || '')) || /脱落|息絶え|命を落と/.test(e.text || '');
+export const keyOnlyOn = (opt) => opt.keyOnly !== false && !opt.logDetail;
+const moreBounds = (state) => {
+  const c = state._mb; if (c && c.len === state.log.length) return c;
+  const open = state.log.findIndex((e) => e.kind === 'sep' && /開幕/.test(e.text || ''));
+  const end = state.log.findIndex((e) => e.kind === 'sep' && /終結/.test(e.text || ''));
+  const v = { len: state.log.length, open, end };
+  Object.defineProperty(state, '_mb', { value: v, writable: true, configurable: true, enumerable: false }); // セーブには入れない
+  return v;
+};
+/** 見えている行の番号 idxs（順に並ぶ）のうち、「くわしく読む」にしまう行か。最後の行（次がまだ無い）はしまわない */
+export function moreMask(state, opt, idxs) {
+  if (!keyOnlyOn(opt)) return idxs.map(() => false);
+  const { open, end } = moreBounds(state);
+  // 場面（区切りから区切りまで）ごとに、大きな出来事があるか
+  const scene = new Map(); const big = new Set(); const vis = new Set(idxs);
+  if (idxs.length) { let sc = 0; for (let k = idxs[0]; k <= idxs[idxs.length - 1]; k++) { const x = state.log[k]; if (x.kind === 'sep') sc++; scene.set(k, sc); if (vis.has(k) && bigEntry(x)) big.add(sc); } }
+  const m = idxs.map((i, j) => {
+    const e = state.log[i];
+    if (big.has(scene.get(i))) return false; // 大きな出来事の場面は畳まない
+    if (e.fight) return false; // 戦いの場面はしまわない（作者 12-21：戦いのログは見応えがある）
+    if (!MORE_KINDS.has(e.kind) || e.important || e.cutin || e.keep || e.chat || e.sit || e.decisionId || e.lines) return false;
+    if (open < 0 || i <= open || (end >= 0 && i >= end)) return false; // 開幕の前・終結の後は全部
+    const n = idxs[j + 1] != null ? state.log[idxs[j + 1]] : null;
+    if (!n || n.kind === 'sep') return false; // 場面の結末の1行（区切りの直前）
+    const p = j > 0 ? state.log[idxs[j - 1]] : null;
+    if (p?.kind === 'decided') return false; // 選んだ直後の1行
+    return true;
+  });
+  return m.map((v, j) => v && (m[j - 1] || m[j + 1])); // 1行だけなら、しまわずに流す（押す手間の方が大きい）
+}
+export function moreHtml(state, opt, list) {
+  return `<details class="log-more"><summary>▷ くわしく読む（${list.length}行）</summary>${list.map((e) => logEntryHtml(e, state, opt)).join('')}</details>`;
+}
 /** 表示済み（先頭から upto 件）のログをまとめてHTMLに */
 export function logHtml(state, opt, upto = state.log.length) {
   const g = openingGroup(state, opt);
-  const out = [];
-  for (let i = 0; i < Math.min(upto, state.log.length); i++) {
+  const idxs = [];
+  for (let i = 0; i < Math.min(upto, state.log.length); i++) if (isLogVisible(state.log[i], state, opt)) idxs.push(i);
+  const mask = moreMask(state, opt, idxs);
+  const out = []; let run = [];
+  const flush = () => { if (run.length) out.push(moreHtml(state, opt, run)); run = []; };
+  idxs.forEach((i, j) => {
     const e = state.log[i];
-    if (!isLogVisible(e, state, opt)) continue;
-    if (g?.set.has(i)) { if (i === g.first) out.push(openingGroupHtml(state, opt, g)); continue; }
-    out.push(logEntryHtml(e, state, opt));
-  }
+    if (g?.set.has(i)) { flush(); if (i === g.first) out.push(openingGroupHtml(state, opt, g)); return; }
+    if (mask[j]) { run.push(e); return; }
+    flush(); out.push(logEntryHtml(e, state, opt));
+  });
+  flush();
   return out.slice(Math.max(0, out.length - LOG_MAX_DOM)).join('');
 }
 
@@ -649,11 +796,48 @@ export function displayStateOf(state, upto) {
 }
 
 // ---------- 方針 ----------
+/** 方針の欄（設定で「以前の形」のパネルを選んだ時） */
 export function policyOptions(current, allowed = () => true, sv = null) {
   const fit = sv ? strategyPolicies(sv) : [];
   return [`<option value="自動" ${current === '自動' ? 'selected' : ''}>自動（AIに任せる）</option>`,
     ...Object.entries(POLICIES).filter(([k]) => allowed(k)).map(([k, p]) => `<option value="${esc(k)}" ${k === current ? 'selected' : ''}>${fit.includes(k) ? '★' : ''}${esc(p.label)}</option>`)].join('');
 }
+
+/** 方針の札：いつも見える4枚と、「…」の中の残り（作者 12-22：札を横に並べて1回で選ぶ） */
+const POLICY_MAIN = ['自動', '偵察', '攻勢', '防衛'];
+const POLICY_SHORT = { 攻勢: '攻め', 防衛: '守り' };
+export function policyChips(current, allowed = () => true, sv = null, open = false) {
+  const fit = sv ? strategyPolicies(sv) : [];
+  const chip = (k) => `<button class="pol-chip" data-policy="${esc(k)}" aria-pressed="${k === current}" title="${esc(POLICIES[k]?.label || '自動（AIに任せる）')}">${fit.includes(k) ? '★' : ''}${esc(POLICY_SHORT[k] || k)}</button>`;
+  const rest = Object.keys(POLICIES).filter((k) => !POLICY_MAIN.includes(k) && allowed(k));
+  const inRest = rest.includes(current);
+  return {
+    main: POLICY_MAIN.filter((k) => k === '自動' || allowed(k)).map(chip).join('')
+      + `<button class="pol-chip pol-more${inRest ? ' on' : ''}" data-policy-more aria-expanded="${open}" aria-controls="policyMore" aria-label="ほかの方針${inRest ? `（今は${esc(current)}）` : ''}">${inRest ? esc(current) : '…'}</button>`,
+    rest: rest.map(chip).join(''),
+  };
+}
+
+/** 地図の細い帯：今いる場所と、となりの場所（押すと移動先）。遠い移動先は先頭に出す */
+export function mapBand(state, dest) {
+  const me = state.factions.find((f) => f.id === state.playerId);
+  const here = me && state.map.byId[me.location];
+  if (!here) return { here: '―', kind: '', near: '' };
+  const ids = here.neighbors.filter((id) => state.map.byId[id]);
+  if (dest && !ids.includes(dest) && state.map.byId[dest]) ids.unshift(dest);
+  ids.sort((a, b) => (b === dest) - (a === dest));
+  const off = state.over || !me.masterAlive ? ' disabled' : '';
+  return { here: here.name, kind: here.type || '', near: ids.map((id) => `<button class="near-chip" data-area="${esc(id)}" aria-pressed="${id === dest}"${off}>${id === dest ? '→ ' : ''}${esc(state.map.byId[id].name)}</button>`).join('') };
+}
+
+/** 遭遇の画面：相手の態度を、題の横の札1つにまとめる。相手ごとに態度が違う時は、今まで通り選択肢に付ける */
+const MOOD_TAG = /^【(敵対的|中立的|友好的|はぐれ)】/;
+export function moodOf(d) {
+  if (d?.kind !== 'encounter') return null;
+  const tags = new Set(d.options.map((o) => MOOD_TAG.exec(o.label || '')?.[1]).filter(Boolean));
+  return tags.size === 1 ? [...tags][0] : null;
+}
+export const stripMood = (t) => String(t || '').replace(MOOD_TAG, '').replace(/・(敵対的|中立的|友好的)）/g, '）');
 
 // ---------- 設定タブの解析結果 ----------
 export function parseResultHtml(data, gameWarnings = []) {
@@ -737,6 +921,18 @@ export function relationDebugHtml(state, opt) {
     <div class="table-scroll"><table class="calc-table"><thead><tr><th>マスター</th><th>サーヴァント</th><th>絆</th><th>願いタグ</th><th>初期値の内訳</th></tr></thead><tbody>${bonds}</tbody></table></div>
     <p class="hint">陣営どうしの友好度（✦休戦 ◆同盟 ⚔共闘 ⌂拠点開示済み。セルにカーソルで初期値の内訳）。友好度は戦闘にも効きます：敵視×1.05／友好×0.95／親交×0.9／盟約×0.85（手加減）、友好的な相手からは撤退しやすい。</p>
     <div class="table-scroll"><table class="calc-table matrix"><thead><tr><th></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+// ---------- 幕（内部）：内部数値ON時（S1） ----------
+export function actDebugHtml(state, opt) {
+  if (!opt.stats) return '';
+  const D = actDebug(state); if (!D) return '';
+  const r = D.rule || {};
+  const rule = [r.minTurns !== undefined ? `最短${r.minTurns}手番` : '', r.maxTurns !== undefined ? `最長${r.maxTurns}手番` : '', r.maxDay !== undefined ? `最長：第${r.maxDay}日の${['朝', '昼', '夕', '夜'][r.maxSlot || 0]}` : ''].filter(Boolean).join('・');
+  return `<h2>幕（内部）</h2>
+    <p class="internal">今の幕 <b>${esc(D.title)}</b>（この幕で${D.turns}手番${D.via ? `・入ったきっかけ：${esc(D.via)}` : ''}）${rule ? ` ／ 安全弁：${esc(rule)}` : ''}<br>
+    立ったフラグ：${esc(D.flags.join('・') || 'なし')}${state.act.capped ? ` ／ 「絆」の段階の手前で止めた絆：${Math.round(state.act.capped)}` : ''}<br>
+    これまで：${esc(D.hist.join(' → '))}</p>`;
 }
 
 // ---------- 流儀と決断の傾向（内部）：内部数値ON時（P4-6） ----------
@@ -838,7 +1034,7 @@ export function overseerHtml(state, opt) {
   const bt = o.bounty && state.factions.find((f) => f.id === o.bounty.target);
   const sus = o.suspicion?.[state.playerId] || 0;
   const th = 5;
-  const known = o.revealed || opt.spoiler || (o.accused && o.pattern !== '中立');
+  const known = o.revealed || opt.spoiler || (o.accused && o.accuseRight);
   const hidden = o.hiddenFid && state.factions.find((f) => f.id === o.hiddenFid);
   return `<div class="card overseer-card">
     <dl>
@@ -851,13 +1047,27 @@ export function overseerHtml(state, opt) {
       <dt>討伐令の回数</dt><dd>${o.bountyCount || 0} / ${bountyMaxOf(o)} 回</dd>
       <dt>預託令呪</dt><dd>${o.deposit ?? 0} 画 <small>（討伐令の報酬などに使われる）</small></dd>
       <dt>霊器盤</dt><dd>あり <small>（現界している英霊のクラスが分かる。教会を訪ねると一部を教えてもらえることも）</small></dd>
+      <dt>真意</dt><dd>${esc((motiveLabel(state) || '').replace(/^真意：/, ''))}</dd>
+      ${me ? `<dt>あなたとの関係</dt><dd>${esc([tieLabel(state), relStage(state)].filter(Boolean).join('・'))}</dd>` : ''}
+      ${me && o.coop === me.id ? '<dt>協力関係</dt><dd>毎朝、密書が届く</dd>' : ''}
+      ${o.feud && o.feud !== 'なし' ? `<dt>因縁</dt><dd>${esc(o.feud)}</dd>` : ''}
       <dt>裏の顔</dt><dd>${known ? `<b>${esc(o.pattern)}</b>${hidden ? `（隠れた陣営：${esc(hidden.servant.class)}・${hidden.hidden ? '潜伏中' : '参戦'}）` : ''}` : '<span class="unknown">不明</span>'}</dd>
     </dl>
     ${opt.stats && opt.spoiler ? overseerDebug(o) : ''}
     <div class="bar-label" style="margin-top:8px"><span>監督役への疑念</span><span>${sus} / ${th}</span></div>
     <div class="bar suspicion"><i style="width:${Math.min(100, (sus / th) * 100)}%"></i></div>
+    ${signList(o)}
     <p class="hint">討伐令の標的が騒ぎを起こしていない、ある陣営が知り得ない情報を持っている、保護されたマスターの令呪が消えた――といった不審な兆候を見るたびに疑念が溜まり、一定を超えると重大な選択が起きます。決断タブの「監督役に会いに行く」で、自分から教会を訪ねることもできます。</p>
   </div>`;
+}
+
+/** 疑念の根拠（いつ・何を見たか。OVERSEER_DRAFT 2-1） */
+const SIGN_LABEL = { unfairBounty: (n) => `不審な討伐令（${n}陣営）`, nearChurchNight: () => '夜の教会から漂う、英霊の魔力', sealHarvest: (n) => `令呪の跡だけを残して消えたマスター（${n}）`, leakSeen: () => '知り得ない情報を握る陣営', visit: () => '教会での面会（言葉の端の引っかかり）', crossProbe: () => '教会からの招き（はぐらかされた問い）', dealOffer: () => '取引を持ちかけられた', dealFeign: () => '取引の裏で、監督役の目的を探り当てた' };
+function signList(o) {
+  const L = (o.signs || []).filter((x) => SIGN_LABEL[x.key]);
+  if (!L.length) return '';
+  const when = (at) => `第${Math.floor(at / PPD_V) + 1}日 ${['朝', '昼', '夕', '夜'][at % PPD_V] || ''}`;
+  return `<div class="bar-label" style="margin-top:6px"><span>疑念の根拠</span></div><ul class="sign-list">${L.map((x) => `<li><small>${when(x.at)}</small>　${esc(SIGN_LABEL[x.key](x.note || ''))}</li>`).join('')}</ul>${o.churchClosed ? `<p class="hint">${esc(DECISION_TEXT.churchClosed)}</p>` : ''}`;
 }
 
 // ---------- 決断タブ ----------
@@ -875,4 +1085,11 @@ export function decisionListHtml(list, state, rec = {}) {
     return `<div class="dec-item ${cls}"><div class="dec-body"><b>${esc(d.key)}${tag ? ` <small style="display:inline">［${tag}］</small>` : ''} ${timeTag(d)}</b>${d.why ? `<small class="rec-why">★ ${esc(d.why)}</small>` : ''}<small>${esc(d.desc)}</small>${!d.available && d.reason ? `<small class="why">${esc(d.reason)}</small>` : ''}</div>
       ${d.available ? `<button data-dec="${esc(d.key)}" ${busy ? `disabled title="${esc(busy)}"` : ''}>実行…</button>` : ''}</div>`;
   }).join('')).join('');
+}
+
+/** 戦いの1合のまとまり（④）の待ち時間：1行ずつの待ち時間の合計から、2行目からの「行の始まりの間」を引く。固定の秒数なら1回分 */
+export function groupDelay(grp, sp, one) {
+  if (sp.fixed) return one(grp[0]);
+  const sum = grp.reduce((t, x) => t + one(x), 0);
+  return Math.max(one(grp[0]), sum - sp.base * (grp.length - 1));
 }

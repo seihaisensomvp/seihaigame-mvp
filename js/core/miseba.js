@@ -11,8 +11,9 @@ import { registerChoice, activateDecision } from './choices.js';
 import { bondTier, parseAlign } from './bond.js';
 import { inferToneTags } from './dialogue.js';
 import { wayOf } from './way.js';
-import { skillValue } from './skillFx.js';
+import { skillValue, skillRank, effLuk } from './skillFx.js';
 import { linkLv } from './command.js';
+import { traceGuardFree } from './signature.js';
 
 const r2 = (x) => Math.round(x * 100) / 100;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -81,19 +82,19 @@ export function npKind(np) {
   return /対界/.test(t) ? '対界' : /対城/.test(t) ? '対城' : /対軍|対陣/.test(t) ? '対軍' : '対人';
 }
 /** 範囲の広い宝具：そばにいるマスターをかばう分の下げ（マスターが倒れている・別行動なら0） */
-export const guardPenalty = (f, np) => (f.masterAlive === false || f.split ? 0 : (M.guardMaster[npKind(np)] || 0));
+export const guardPenalty = (f, np) => (f.masterAlive === false || f.split || traceGuardFree(f) ? 0 : (M.guardMaster[npKind(np)] || 0)); // 臣下の技：趙雲を宿していれば下がらない
 /** 受けて立つ：耐える見込み（こちらの耐久＋幸運 と 相手の宝具の出力・マスターをかばう分） */
 export function endureChance(f, np) {
   const E = M.endure; const st = f.servant.combatStats || f.servant.stats || {};
-  const v = E.base + ((st.end || 0) + (st.luk || 0) - 6) * E.perStat - ((np?.value || 3) - 3) * E.perRank - (E.type[npKind(np)] || 0) + (HIGH.includes(bondTier(f.bond)) ? E.bond : 0) - guardPenalty(f, np);
+  const v = E.base + ((st.end || 0) + effLuk(f.servant, st) - 6) * E.perStat - ((np?.value || 3) - 3) * E.perRank - (E.type[npKind(np)] || 0) + (HIGH.includes(bondTier(f.bond)) ? E.bond : 0) - guardPenalty(f, np);
   return r2(clamp(v, E.min, E.max));
 }
 /** 回避する：躱す見込み（敏捷＋幸運＋スキル と 相手の宝具の出力・範囲）。{ p, skill }（skill＝効いたスキルの名前） */
 const DODGE_SKILL = /矢避け|直感|心眼|見切り|仕切り直し|パニックカット|千里眼/;
-export function dodgeChance(f, np) {
+export function dodgeChance(f, np, foe = null) {
   const E = M.dodge; const st = f.servant.combatStats || f.servant.stats || {};
-  const sk = (f.servant.skills || []).filter((k) => DODGE_SKILL.test(k.name)).map((k) => ({ name: k.name, v: skillValue(f.servant, k) })).sort((a, b) => b.v - a.v)[0];
-  const v = E.base + ((st.agi || 0) - 3) * E.perAgi + ((st.luk || 0) - 3) * E.perLuk + (sk ? sk.v * E.perSkill : 0) - ((np?.value || 3) - 3) * E.perRank - (E.type[npKind(np)] || 0) - guardPenalty(f, np);
+  const sk = (f.servant.skills || []).filter((k) => DODGE_SKILL.test(k.name)).map((k) => ({ name: k.name, v: Math.max(0, skillValue(f.servant, k) - (foe ? skillRank(foe, 'sowa') : 0)) })).sort((a, b) => b.v - a.v)[0]; // 宗和の心得：見切りを打ち消す（150節）
+  const v = E.base + ((st.agi || 0) - 3) * E.perAgi + (effLuk(f.servant, st) - 3) * E.perLuk + (sk ? sk.v * E.perSkill : 0) - ((np?.value || 3) - 3) * E.perRank - (E.type[npKind(np)] || 0) - guardPenalty(f, np);
   return { p: r2(clamp(v, E.min, E.max)), skill: sk?.v ? sk.name : '', guard: guardPenalty(f, np) };
 }
 /** 宝具の激突：押し合いの強さ */

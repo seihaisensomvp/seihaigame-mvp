@@ -15,8 +15,14 @@ import {
   pactOf, createPact, affilCompat, hatePolicies, BOND_HOOKS,
 } from './bond.js';
 import { companionActive } from './intel.js';
+import * as BR from './bridge.js'; // 交流の場面のカード（語り部 段取り4）
+import { saidLately } from './scenes.js';
+import * as TS from './talkStage.js'; // 話し合いの段階（12-22）
+import * as PER from './persona.js'; // 人物のにじみ 段階B
 import { partnerKey } from './partner.js';
 import * as MY from './mystic.js';
+import { pollutionBondMul, grumpyBondMul, sakeDrunk } from './skillFx.js';
+import { bondCapOf } from './act.js'; // 物語の背骨（S1）：「絆」の段階は試練の幕から
 
 // ---------- 主従の絆の変化 ----------
 /** 絆を変化させてログを出す（段階が変われば進展／破綻イベント） */
@@ -36,6 +42,9 @@ export function bondChange(state, f, delta, reason, api) {
   if (!delta || !f.masterAlive || !f.alive) return null;
   if (delta > 0) { const bm = MY.bondMul(f.master); if (bm !== 1) delta = Math.max(1, Math.round(delta * bm)); }
   if (delta > 0 && f.turn?.bondMul && f.turn.bondMul !== 1) delta = Math.max(1, Math.round(delta * f.turn.bondMul)); // 転機の効果「絆の伸び×N」（管仲：王者） // 降霊術・献身の起源・呪いの体質など
+  if (delta > 0) { const pm = pollutionBondMul(f) * grumpyBondMul(f); if (pm !== 1) delta = Math.max(1, Math.round(delta * pm)); } // 酒豪：精神汚染・酒切れ（153節）
+  const cap = bondCapOf(state, f); // 試練の幕に入るまでは「信頼」の上限（S1_DRAFT 第7節）
+  if (cap !== null && delta > 0) { const room = Math.max(0, cap - f.bond); if (room <= 0) { state.act.capped = (state.act.capped || 0) + delta; return null; } if (delta > room) { state.act.capped = (state.act.capped || 0) + delta - room; delta = room; } }
   const res = changeBond(f, delta);
   if (f.id === state.playerId && res.delta) { const acc = (state._bondAcc ||= { before: res.before, items: [] }); acc.items.push([reason, res.delta]); acc.after = res.after; }
   api.log(state, 'system', `主従の絆：${f.master.name}×${api.S(f)} ${res.before}→${res.after}（${res.delta > 0 ? '+' : ''}${res.delta} ${reason}）`, `段階 ${res.tierBefore}→${res.tierAfter}`, { factions: [f.id] });
@@ -73,7 +82,7 @@ export function policyTaste(state, f, api) {
   if (taste.like.includes(f.policy)) {
     f.respect = (f.respect || 0) + 1; // 英霊の主への評価（師事の受け入れに使う）
     bondChange(state, f, BOND.policyLike, `方針「${f.policy}」が気に入った`, api);
-    if (rng.chance(0.3)) { if (f.id === state.playerId) api.log(state, 'narr', `${api.S(f)}は、方針「${f.policy}」が気に入っているようだ。`, '', { factions: [f.id] }); api.sayList(state, f, BOND_EVENTS.like, { tone }); }
+    if (rng.chance(0.3)) { if (f.id === state.playerId && !saidLately(state, `policy:${f.policy}`)) api.log(state, 'narr', `${api.S(f)}は、方針「${f.policy}」が気に入っているようだ。`, '', { factions: [f.id] }); api.sayList(state, f, BOND_EVENTS.like, { tone }); }
   } else if (taste.dislike.includes(f.policy)) {
     f.respect = (f.respect || 0) - 1; f._dislikedPolicy = state.turn; // 単独行動の理由にもなる
     bondChange(state, f, auto ? Math.round(BOND.policyDislike / 2) || -1 : BOND.policyDislike, `方針「${f.policy}」が気に入らない${auto ? '（自動の方針）' : ''}`, api);
@@ -167,6 +176,8 @@ const learn = (arr, x) => { if (x && !arr.includes(x)) { arr.push(x); return tru
  * 趣味：判明済みの趣味に付き合うと喜ぶ／英霊がマスターの趣味を知ろうとする
  * 好み・所属・生前：好き嫌いや所属が判明する（所属が噛み合うと絆が動く）
  */
+/** 食べ物・飲み物か（「卑怯な振る舞い」などを、食事として出したように言わない） */
+const isFood = (x) => /酒|茶|水|菓子|肉|魚|貝|卵|豆|飯|米|麺|パン|料理|野菜|果物|甘|辛|苦|酸|珈琲|コーヒー|ワイン|ミルク|乳|薬膳|香辛料|食/.test(String(x)) && !/食い逃げ|水辺|酒場/.test(String(x));
 function prefEvents(state, f, topicName, topic, group, base, ctx, api) {
   const { rng } = state; const s = f.servant; const k = f.know;
   const fx = { factions: [f.id] };
@@ -188,16 +199,16 @@ function prefEvents(state, f, topicName, topic, group, base, ctx, api) {
     if (k.fav.length && rng.chance(0.6)) {
       const fav = rng.pick(k.fav); const v = { ...base, fav };
       say(PREF_TALK.favPrepared.master, v, 'master'); say(PREF_TALK.favPrepared.servant[group], v);
-      return PREF.likeHit;
+      return PREF.likeHit + (/酒/.test(fav) ? sakeDrunk(state, f, api) : 0); // 酒豪：酒が出た（153節）
     }
     if (k.hate.length && rng.chance(0.3)) {
       const hate = rng.pick(k.hate); const v = { ...base, hate };
-      say(PREF_TALK.hateAvoided, v, rng.chance(0.5) ? 'master' : 'servant');
+      say(PREF_TALK.hateAvoided.filter((x) => !x.food || isFood(hate)), v, rng.chance(0.5) ? 'master' : 'servant');
       return PREF.dislikeKnownAvoid;
     }
     if (unknownHate.length && rng.chance(0.15)) {
       const hate = rng.pick(unknownHate); learn(k.hate, hate);
-      say(PREF_TALK.hateHit, { ...base, hate });
+      say(PREF_TALK.hateHit.filter((x) => !x.food || isFood(hate)), { ...base, hate });
       noteKnown(state, f, `${s.class}の嫌いなもの：${hate}`, api);
       return PREF.dislikeHit;
     }
@@ -286,7 +297,7 @@ export function exchangeIntel(state, a, b, api) {
       .filter((x) => x.diff > 2).sort((x, y) => y.diff - x.diff).slice(0, 2);
     for (const { t, diff } of cands) {
       const res = api.intelEvent(state, me, t, 'exchange', { amount: Math.max(0.3, Math.min(2, diff / 8)) });
-      if (res) shared.push(`${me.master.name}←${t.servant.class}(+${res.gain})`);
+      if (res) { shared.push(`${me.master.name}←${t.servant.class}(+${res.gain})`); (shared.got ||= []).push({ to: me.id, t }); }
     }
   }
   return shared;
@@ -316,50 +327,72 @@ export function factionMeet(state, area, a, b, api) {
     const key = [a.id, b.id].sort().join('-'); state._pactGreet ||= {};
     if (state._pactGreet[key] !== state.turn) {
       state._pactGreet[key] = state.turn;
+      const n = state.log.length;
       api.emit(state, pact.type === '休戦' ? FACTION_TALK.truceMeet : DIPLO.allyMeet, ctx, vars, 'talk', `${pact.type}中`, fx);
+      if (a.id === state.playerId && b.masterAlive) { const kept = state.log.splice(n); if (!TS.allied(state, api, a, b, fx)) state.log.push(...kept); } // 段階3で手を組んだ相手：その後の場面
       frelChange(state, a, b, FACTION_REL.delta.truceTalk, `${pact.type}中の交流`, api);
     }
     return 'passed';
   }
 
+  if (a.id === state.playerId && TS.talkEnded(state, b)) return 'battle'; // 話を終えた相手とは、もう話し合えない
   // 主人公が「話し合う」を選んだ時は、ほぼ必ず話し合いになる
   const p = state.forceTalk && [a.id, b.id].includes(state.playerId) ? 0.9 : talkChance(state, a, b);
-  if (!rng.chance(p)) return 'battle';
+  const pl = a.id === state.playerId; // 主人公が加わる交流（a がいつも主人公）：語り部のカードで語る
+  const quiet = (list) => { const n = state.log.length; api.emit(state, list, ctx, vars, 'talk', '', fx); state.log.length = n; }; // 乱数の使い方を変えないように、元の文も選ぶだけ選んで流さない
+  if (!rng.chance(p)) { if (pl && state.forceTalk) state._meetBreak = { kind: 'refused', id: b.id }; return 'battle'; }
   const rel = frelGet(state, a, b); const tier = factionTier(rel);
+  state._meetTier = tier; // 断られたかどうか（meet.js の「はい、でも…」）
+  const pk = [a.id, b.id].sort().join('|'); const again = !!(state.talkedPairs ||= {})[pk]; const seen = again || !!(state.facedPairs ||= {})[pk]; state.facedPairs[pk] = true; // seen：終盤の睨み合いも含めて、前に向き合ったか（語りだけに使う）。again：この2陣営は前にも話したか（覚えるのは、終盤の睨み合いの後。今まで通り）
+  const why = pl && ['敵視', '警戒'].includes(tier) && TS.nextIsTold(state, b); // 段階2（警戒・敵視）：いつもの掛け合いと結びの代わりに、相手の事情
   api.log(state, 'interlude', `交流 ―― ${a.master.name} と ${b.master.name}`, `交流率${p} ／ 友好度${rel}（${tier}）`, fx);
-  api.emit(state, FACTION_TALK.approach, ctx, vars, 'talk', '', fx);
+  if (pl) { quiet(FACTION_TALK.approach); BR.meetIn(state, api, a, b, area, tier, seen, fx, why); }
+  else api.emit(state, FACTION_TALK.approach, ctx, vars, 'talk', '', fx);
   // 終盤（残り3陣営以下）：情報交換はせず、睨み合い・挑発・最後通告（同盟相手なら盟約の確認）
   const eg = EG.endgameMeet(state, a, b, pactOf(state, a, b)?.type === '同盟', api);
-  if (eg) return eg;
+  if (eg) { if (pl) state._farewellAt = state.phaseIndex; return eg; } // 別れの言葉はもう済んだ（meet.js の『また会おう』を重ねない）
   revealAffiliations(state, area, a, b, api);
+  state.talkedPairs[pk] = true;
   let saidParley = null; // 二騎が同じ汎用台詞を続けて言わないように（2026-12-03 不具合報告）
   for (const [f, o] of [[a, b], [b, a]]) {
     const rt = resolveRelation(f.servant, o.servant).type;
     const own = f.servant.dialogueParts?.[rt]?.交流 || f.servant.dialogueParts?.共通?.交流;
     const ownT = own?.length ? freshLine(state, `${f.id}:${f.servant.id}`, own, rng) : null;
     const pool = SERVANT_PARLEY.filter((x) => x !== saidParley);
+    if (!ownT && again) continue; // 2度目からの交流では、汎用の掛け合いは省く（同じ台詞を何度も見る・作者 12-15）。英霊の固有の台詞は出す
     const line = ownT ? { t: ownT } : pickTemplate(rng, pool.length ? pool : SERVANT_PARLEY, { rel: rt });
     if (!ownT) saidParley = line;
+    if (line?.generic) { rng.pick(f.servant.tone.foe?.endings || f.servant.tone.endings); continue; } // 汎用の2つは、選ぶだけ選んで流さない（中身のない定型文・作者 12-16。乱数の使い方は変えない）
     const fv = f.servant.tone.foe; // 相手の英霊に話す：敵への話し方が決まっていれば、それで
     if (line) api.log(state, 'talk', `${api.S(f)}：${render(line.t, { '1st': f.servant.tone.firstPerson, end: rng.pick(fv?.endings || f.servant.tone.endings) }).replace(/お前(?!たち|ら)/g, fv?.secondPerson || 'お前')}`, '', { ...fx, speaker: 'servant', voice: 'foe' });
   }
 
   if (tier === '敵視') {
-    api.emit(state, FACTION_TALK.tension, ctx, vars, 'talk', '', fx);
+    if (pl) { quiet(FACTION_TALK.tension); if (!why) BR.meetOut(state, api, a, b, 'tension', fx); } else api.emit(state, FACTION_TALK.tension, ctx, vars, 'talk', '', fx);
     frelChange(state, a, b, FACTION_REL.delta.tension, '舌戦', api);
-    return rng.chance(0.5) ? 'battle' : 'talked';
+    const broke = rng.chance(0.5);
+    if (pl) { if (broke) state._meetBreak = { kind: 'tension', id: b.id }; else BR.setBridge(state, 'talkHostile', b); }
+    if (pl && broke && why) BR.meetOut(state, api, a, b, 'tension', fx); // 決裂した：事情は聞けなかった
+    if (pl && !broke) { if (why) TS.tellWhy(state, api, a, b, fx); TS.talked(state, api, a, b, fx, why); }
+    return broke ? 'battle' : 'talked';
   }
   if (tier === '警戒') {
-    api.emit(state, FACTION_TALK.parley, ctx, vars, 'talk', '', fx);
+    if (pl) { quiet(FACTION_TALK.parley); if (why) TS.tellWhy(state, api, a, b, fx); else BR.meetOut(state, api, a, b, 'parley', fx); BR.setBridge(state, 'talkWary', b); } else api.emit(state, FACTION_TALK.parley, ctx, vars, 'talk', '', fx);
     api.intelEvent(state, a, b, 'contact', { amount: 0.8, inPerson: true });
     api.intelEvent(state, b, a, 'contact', { amount: 0.8, inPerson: true });
     frelChange(state, a, b, FACTION_REL.delta.parley, '牽制の会話', api);
+    if (pl) TS.talked(state, api, a, b, fx, why);
     return 'talked';
   }
   // 友好以上：情報交換
-  api.emit(state, FACTION_TALK.exchange, ctx, vars, 'talk', '', fx);
+  if (!pl) api.emit(state, FACTION_TALK.exchange, ctx, vars, 'talk', '', fx); else quiet(FACTION_TALK.exchange);
   const shared = exchangeIntel(state, a, b, api);
-  if (!shared.length) api.log(state, 'talk', '……もっとも、互いに差し出せる情報はまだ少なかった。', '', fx);
+  if (pl) {
+    const got = (shared.got || []).filter((x) => x.to === a.id).map((x) => x.t); const gave = (shared.got || []).filter((x) => x.to === b.id).map((x) => x.t);
+    BR.meetOut(state, api, a, b, 'exchange', fx, got, gave);
+    if (gave.length) PER.letGo(state, api, a); // 人物のにじみ：あっさり手放すもの（段階B）
+    BR.setBridge(state, got.length ? 'exchange' : 'talkFriendly', b, got);
+  } else if (!shared.length) api.log(state, 'talk', '……もっとも、互いに差し出せる情報はまだ少なかった。', '', fx);
   frelChange(state, a, b, FACTION_REL.delta.exchange, '情報交換', api);
   if (tier === '親交' || tier === '盟約') {
     // 拠点の開示
@@ -382,6 +415,7 @@ export function factionMeet(state, area, a, b, api) {
       api.intelEvent(state, b, a, 'declare', { amount: 3, inPerson: true, friendly: true, full: true });
     }
   }
+  if (pl) TS.talked(state, api, a, b, fx);
   return 'talked';
 }
 
@@ -394,6 +428,7 @@ function revealAffiliations(state, area, a, b, api) {
     const ac = affilCompat(x.master.affilTags, y.master.affilTags);
     const list = { rival: AFFIL_MEET.rival, same: AFFIL_MEET.same, ally: AFFIL_MEET.ally, neutral: AFFIL_MEET.neutral }[ac.kind];
     api.emit(state, list, {}, { ...api.varsOf(state, x, y, area), baffil: y.master.affiliation }, 'talk', '', { factions: [x.id] });
+    if (x.id === state.playerId) BR.meetWho(state, api, x, y, area); // 名乗った相手の人となり（作者 OK 12-17）
     api.log(state, 'pref', `《判明》${y.master.name}の所属：${y.master.affiliation}`, '', { factions: [x.id] });
     if (ac.value) frelChange(state, x, y, Math.round(ac.value / 2), `所属の相性（${ac.kind === 'rival' ? '因縁' : '縁'}）`, api);
   }

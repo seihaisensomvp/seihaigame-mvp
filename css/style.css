@@ -201,6 +201,20 @@ main { padding-block: 12px 40px; padding-left: max(16px, env(safe-area-inset-lef
 .log-entry.talk { margin-left: 10px; padding-left: 10px; border-left: 2px solid #3b4a7a; color: #d6dbef; }
 .log-entry.talk.master { color: #cfe3ff; }
 .log-entry.talk.servant { color: #f1e3c2; }
+.log-today { margin: 16px 0 8px; padding: 10px 12px 8px; border: 1px solid #3b4a7a; border-radius: 6px; background: rgba(35, 41, 63, .45); font-family: var(--ui); }
+.log-today .td-title { font-size: 13px; letter-spacing: .12em; color: #c9d1f0; margin-bottom: 6px; }
+.log-today .td-title small { font-size: 11px; color: #8e97b8; margin-left: 4px; letter-spacing: 0; }
+.log-today ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.8; color: #d6dbef; }
+.log-today .td-name { color: #c9d1f0; font-size: 12px; white-space: nowrap; }
+.log-today .td-more { margin-top: 6px; }
+.log-today .td-more > summary { cursor: pointer; font-size: 12px; color: var(--accent); padding: 4px 0; list-style: none; }
+.log-today .td-more > summary::-webkit-details-marker { display: none; }
+.log-today .td-more[open] > summary { color: #8e97b8; }
+.log-today .td-scene { margin: 8px 0 4px; }
+.log-today .td-head { display: inline-block; padding: 1px 8px; border-radius: 10px; background: #23293f; color: #c9d1f0; font-size: 11px; margin-bottom: 4px; }
+.log-today .td-line { margin: 2px 0 2px 10px; padding-left: 10px; border-left: 2px solid #3b4a7a; color: #d6dbef; font-size: 14px; line-height: 1.7; }
+.log-today .td-line.td-master { color: #cfe3ff; }
+.log-today .td-line.td-servant { color: #f1e3c2; }
 .log-entry.talk.companion { color: #c8f0d8; }
 .log-entry.thought { font-style: italic; color: #b9b2d8; padding-left: 10px; }
 .log-entry.bond { padding: 4px 10px; border-radius: 4px; background: #16261d; color: #bfe9cf; }
@@ -304,6 +318,8 @@ main { padding-block: 12px 40px; padding-left: max(16px, env(safe-area-inset-lef
 .overseer-card dt { color: var(--muted); }
 .overseer-card dd { margin: 0; min-width: 0; }
 .bar.suspicion > i { background: linear-gradient(90deg, #4a3a6a, #b8a2ff); }
+.sign-list { margin: 4px 0 0; padding-left: 1.1em; font-size: .9em; line-height: 1.6; }
+.sign-list small { opacity: .7; }
 .verify-grid { display: flex; flex-direction: column; gap: 12px; }
 .intel-list .faction { margin-bottom: 8px; }
 
@@ -361,8 +377,6 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding-block: 8px 16px; }
 .battle-main { height: 100%; gap: 6px; }
 .mini-map { flex: none; padding: 4px 6px; margin: 0; }
 .mini-map-view svg { display: block; width: 100%; height: clamp(150px, 28dvh, 300px); }
-.mini-map.collapsed .mini-map-view svg { height: 92px; }
-.mini-map-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
 .dest-info { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .small-btn { flex: none; font-size: 11px; padding: 2px 8px; }
 .map-node { cursor: pointer; }
@@ -449,6 +463,10 @@ main { flex: 1; min-height: 0; overflow-y: auto; padding-block: 8px 16px; }
 .talk-btn:disabled { opacity: .35; }
 .talk-btn.glow { color: #0d0f16; background: #e0b04a; border-color: #e0b04a; animation: tabGlow 1.4s ease-in-out infinite alternate; }
 @media (prefers-reduced-motion: reduce) { .talk-btn.glow { animation: none; } }
+/* 噂・前触れを読み解ける時：フキダシに「！」の印（作者の要望 12-15） */
+.talk-btn.clue { position: relative; }
+.talk-btn.clue::after { content: '！'; position: absolute; top: -7px; right: -7px; display: flex; align-items: center; justify-content: center; width: 17px; height: 17px; font-size: 11px; font-weight: 700; color: #fff; background: #c8463a; border: 1px solid #ffd2c8; border-radius: 50%; box-shadow: 0 0 6px rgba(200,70,58,.8); }
+.talk-wrap.clue [data-talk="advice"]::after { content: ' ！'; color: #ff8a7a; font-weight: 700; }
 .mask { margin: 4px 0 8px; font-size: 12px; color: var(--muted); }
 .mask summary { cursor: pointer; }
 .mask[open] summary { color: var(--text); }
@@ -513,6 +531,7 @@ body.cm-open { overflow: hidden; }
 .cm-skill small { color: #a99a76; font-family: var(--ui); }
 .cm-rescue { margin: 0 0 10px; padding: 8px 10px; border: 1px solid #e0b04a; border-radius: 6px; font-family: var(--ui); font-size: 13px; }
 .cm-final { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.cm-autoall { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; margin: 4px 0 12px; padding: 10px; border: 1px dashed var(--line); border-radius: 8px; }
 .dv.rolling { color: #e0b04a !important; font-variant-numeric: tabular-nums; }
 /* 右側：紙のキャラシート */
 .cm-sheet { align-self: start; padding: 14px 16px; background: linear-gradient(180deg, #e9dfc4, #d9cba4); color: #2b2416; border-radius: 4px; box-shadow: 0 6px 24px rgba(0,0,0,.6), inset 0 0 40px rgba(120, 90, 40, .25); font-family: var(--font); }
@@ -550,8 +569,8 @@ body.cm-open { overflow: hidden; }
 .dex-no { font-family: ui-monospace, Menlo, monospace; color: var(--accent); font-size: 12px; }
 .dex-cls { color: var(--muted); font-size: 12px; }
 .card h2 small { font-size: 12px; color: var(--muted); letter-spacing: 0; margin-left: 6px; }
-.toast { position: fixed; left: 50%; top: calc(12px + env(safe-area-inset-top, 0px)); transform: translate(-50%, -20px); z-index: 70; max-width: calc(100vw - 32px); padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: #1d1810; color: #ffe7a8; font-size: 13px; opacity: 0; transition: opacity .3s, transform .3s; pointer-events: none; }
-.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.toast { position: fixed; left: 0; right: 0; top: 0; transform: translateY(-100%); z-index: 70; padding: calc(4px + env(safe-area-inset-top, 0px)) 12px 4px; text-align: center; background: #e8c06a; color: #1a1408; font-size: 13px; line-height: 1.4; transition: transform .3s; pointer-events: none; }
+.toast.show { transform: none; }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
 
 /* ===== サーヴァントデータ作成（検証タブ） ===== */
@@ -683,6 +702,18 @@ body.cm-open { overflow: hidden; }
 /* ===== 1日＝1章：静かな時間帯・事件の余韻・章の終わり ===== */
 .log-entry.quiet { color: var(--muted); font-style: italic; font-size: 13px; border-left: 2px solid var(--line); padding-left: 10px; margin: 6px 0; }
 .log-entry.climax { font-family: var(--font); font-size: 16px; color: #ffe7a8; letter-spacing: .04em; margin: 12px 0; padding: 6px 10px; border-left: 3px solid var(--blood); background: linear-gradient(90deg, rgba(184, 50, 63, .14), transparent 80%); }
+.log-act { margin: 34px 0 20px; padding: 18px 12px 14px; text-align: center; border-top: 1px solid #8a6d36; border-bottom: 1px solid #8a6d36; background: linear-gradient(180deg, rgba(200, 164, 90, .14), rgba(200, 164, 90, .03)); }
+.log-act .act-title { font-family: var(--font); font-size: 22px; letter-spacing: .3em; color: #ffe7a8; }
+.log-act .act-text { margin: 10px 0 0; font-family: var(--font); font-size: 14px; line-height: 1.9; color: #e9dcb4; font-style: italic; }
+/* 最高潮の回収（Ver.0.50.0）：まとまり1つ・行ごとに改行・段落の間を少し空ける・金色の細い線 */
+.log-recall { margin: 16px 0 14px; padding: 10px 14px; border-left: 1px solid #c8a45a; border-right: 1px solid rgba(200, 164, 90, .35); background: linear-gradient(90deg, rgba(200, 164, 90, .10), transparent 85%); font-family: var(--font); }
+.log-recall p { margin: 0 0 12px; line-height: 1.9; letter-spacing: .04em; color: #f3e6c0; }
+.log-recall p:last-of-type { margin-bottom: 0; }
+.log-recall .rc-line:first-child { font-size: 16px; color: #ffe7a8; }
+.log-recall .rc-speech { color: #f1e3c2; padding-left: 1em; }
+.log-recall p.rc-in { opacity: 0; animation: rcIn .9s ease-out forwards; } /* 段落を1つずつ（animation-delay は views.js recallPace） */
+@keyframes rcIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .log-recall p.rc-in { animation: none; opacity: 1; } }
 .log-chapter-end { margin: 18px 0 26px; padding: 14px 14px 10px; border: 1px solid #6b5530; border-radius: 6px; background: linear-gradient(180deg, rgba(200, 164, 90, .08), rgba(0, 0, 0, 0)); }
 .log-chapter-end .ce-title { font-family: var(--font); font-size: 17px; color: #ffe7a8; text-align: center; letter-spacing: .15em; }
 .log-chapter-end .ce-label { font-size: 11px; letter-spacing: .2em; color: var(--accent); margin: 10px 0 4px; }
@@ -755,6 +786,13 @@ body.cm-open { overflow: hidden; }
 #btnMemo.has-memo::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 4px; border-radius: 50%; background: var(--accent); vertical-align: middle; }
 /* 開幕時の情報・ヒントのまとめ（折りたたみ） */
 .log-group { border: 1px dashed var(--line); border-radius: 6px; padding: 4px 10px; margin: 6px 0; }
+.log-more { margin: 2px 0 6px; }
+.log-entry.decision .dec-scene { display: block; margin-top: 4px; font-family: var(--font); color: var(--text, #e8e4d8); letter-spacing: 0; font-weight: normal; }
+.log-sep .sep-digest { font-size: 11px; color: #8e97b8; margin-top: 2px; letter-spacing: .02em; }
+.log-more > summary { cursor: pointer; font-size: 12px; color: #8e97b8; padding: 2px 0; list-style: none; letter-spacing: .04em; }
+.log-more > summary::-webkit-details-marker { display: none; }
+.log-more[open] > summary { color: var(--accent); margin-bottom: 4px; }
+.log-more[open] { border-left: 2px solid var(--line); padding-left: 8px; }
 .log-group > summary { cursor: pointer; font-size: 13px; color: var(--accent); padding: 4px 0; }
 .log-group[open] > summary { margin-bottom: 6px; }
 /* おすすめの決断（操作欄） */
@@ -917,3 +955,107 @@ body.cm-open { overflow: hidden; }
 .cutin.foe.play .cutin-np { animation-name: cutinTextFoe; }
 @keyframes cutinTextFoe { 0% { transform: translateX(18%); opacity: 0; filter: blur(4px); } 18% { transform: translateX(0); opacity: 1; filter: blur(0); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateX(-4%); } }
 @media (prefers-reduced-motion: reduce) { .cutin.play .cutin-band, .cutin.play .cutin-np { animation: none; } }
+/* 幕の見出し（Ver.0.50.0 S1）：狭い画面では字間を詰めて1行に／明るいテーマ */
+@media (max-width: 480px) { .log-act .act-title { font-size: 19px; letter-spacing: .12em; } }
+:root[data-theme="light"] .log-act { border-color: #b8975a; background: linear-gradient(180deg, rgba(184, 151, 90, .18), rgba(184, 151, 90, .04)); }
+:root[data-theme="light"] .log-act .act-title { color: #7a5a1e; }
+:root[data-theme="light"] .log-act .act-text { color: #4a3a22; }
+/* 時間を飛ばしたまとまり（Ver.0.50.0 S4-A） */
+.log-entry.skip { margin: 14px 0; padding: 8px 12px; border-left: 3px solid var(--accent, #c8a45a); background: rgba(200, 164, 90, .06); font-style: italic; color: var(--muted, #b8b0a0); }
+.log-entry.notes { font-size: 12.5px; color: var(--muted, #b8b0a0); margin: 4px 0 10px; }
+.log-entry.skip .log-lines { font-style: normal; font-size: 13px; margin-top: 4px; }
+/* ルビ「｜漢字《よみ》」（Ver.0.50.0・STYLE.md 5-2）。ログ・あらすじ・カットイン */
+.log-view ruby rt, .recap-body ruby rt, .log-recall ruby rt { font-size: .55em; letter-spacing: .02em; color: #d8c38c; opacity: .9; }
+.log-recall ruby { ruby-position: over; }
+
+/* ---------- 3つの声（語り部 段階1）：進行は灰色の帯 ---------- */
+.log-entry.v-sys { font-family: var(--ui); font-size: 12.5px; font-style: normal; font-weight: normal; letter-spacing: 0; color: #b4bad0; background: rgba(140, 150, 190, .08); border: 0; border-left: 3px solid #4d5570; border-radius: 0 4px 4px 0; padding: 3px 10px; margin: 2px 0 6px; }
+.log-entry.v-sys::before { content: "▸ "; color: #707a98; }
+.log-entry.decided.v-sys { color: var(--accent); border-left-color: var(--accent); }
+.log-entry.decided.v-sys::before { content: none; }
+.log-entry.clue.v-sys { border-left-color: #8a7638; }
+.log-entry .v-src { display: block; margin-top: 2px; font-family: var(--ui); font-size: 11px; color: var(--muted); letter-spacing: 0; font-style: normal; }
+.log-entry .v-src::before { content: "▸ "; }
+.log-entry.ending .v-title { font-family: var(--ui); font-size: 12px; color: #c9b27a; letter-spacing: .08em; margin-bottom: 4px; }
+.overseer-split { margin: 0 0 6px; }
+.overseer-split > .log-entry { margin-bottom: 2px; }
+
+/* =============================================================
+   戦況の画面（作者の一問一答 12-22）：細い地図の帯・方針の札・大きな再生・時間帯の色
+   ============================================================= */
+/* 時間帯の色：JS が <html data-slot="朝|昼|夕|夜"> を付ける */
+:root[data-slot="朝"] { --bg: #151b28; --bg2: #202a3c; --card: #232d40; --line: #3b4a66; --muted: #a3acc4; --head: #1c2536; }
+:root[data-slot="昼"] { --bg: #112228; --bg2: #1a333b; --card: #1d3841; --line: #35606b; --muted: #a3bcc2; --head: #173039; }
+:root[data-slot="夕"] { --bg: #221315; --bg2: #341f22; --card: #3a2326; --line: #6b3f3c; --muted: #c4a8a6; --head: #331a1d; }
+:root[data-slot="夜"] { --bg: #0a0c18; --bg2: #12152e; --card: #151832; --line: #2c3160; --muted: #969dbe; --head: #101228; }
+.app-header { background: var(--head, #1a0d14); }
+body, .app-header, .card, .dock { transition: background-color 1.2s ease, border-color 1.2s ease; }
+
+.mini-map { padding: 6px 8px; }
+.map-band { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.band-here { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font); font-size: 15px; color: #ffe7a8; }
+.band-near { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; }
+.band-near::-webkit-scrollbar { display: none; }
+.near-chip { flex: none; min-height: 44px; padding: 0 12px; border-radius: 22px; background: transparent; border: 1px solid var(--line); font-size: 13px; white-space: nowrap; }
+.near-chip[aria-pressed="true"] { border-color: #4fd1c5; color: #bff3ec; background: rgba(79, 209, 197, .12); }
+.band-toggle { flex: none; min-height: 44px; padding: 0 6px; background: none; border: 0; color: var(--muted); font-size: 13px; }
+#mapFold .dest-info { padding-top: 4px; font-size: 12px; color: var(--muted); }
+
+.tap-hint { position: absolute; right: 4px; bottom: 0; min-height: 44px; padding: 14px 8px 4px; border: 0; background: linear-gradient(90deg, transparent, var(--card) 14px) bottom / 100% 26px no-repeat; font-size: 12px; color: var(--muted); }
+.log-view { cursor: pointer; }
+.log-view > *, .panel-page:not(#page-battle) > *, .modal-box #decText, .modal-box .dec-options { zoom: var(--text-zoom, 1); }
+
+.dock { gap: 8px; }
+.policy-chips { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.policy-chips.rest { grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
+.pol-chip { min-height: 44px; padding: 0 4px; border: 1px solid var(--line); border-radius: 8px; background: transparent; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pol-chip[aria-pressed="true"], .pol-chip.on { background: #e8c06a; border-color: #e8c06a; color: #1a1408; font-weight: 700; }
+.policy-more { padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.policy-now { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.dock-more > button, .dock-more > select, .dock-more .talk-btn { min-height: 44px; }
+.dock-play { flex-wrap: nowrap; }
+.dock .dock-play .play, .dock .dock-play .play[aria-pressed="true"] { flex: 1; min-height: 50px; border: 0; border-radius: 8px; background: #e8c06a; color: #1a1408; font-size: 16px; font-weight: 700; }
+.dock .dock-play .play[aria-pressed="true"] { background: #b8954c; }
+.more-btn { position: relative; flex: none; width: 56px; min-height: 50px; border-radius: 8px; font-size: 18px; font-weight: 700; }
+.more-btn[aria-expanded="true"] { border-color: #e8c06a; }
+.more-btn.glow { border-color: #e8c06a; color: #ffe7a8; animation: tabGlow 1.4s ease-in-out infinite alternate; }
+.more-btn.clue::after { content: '！'; position: absolute; top: -7px; right: -7px; width: 18px; height: 18px; line-height: 18px; border-radius: 50%; font-size: 11px; color: #fff; background: #c8463a; }
+.dock-play .fast-end { min-height: 50px; }
+
+/* クラシック（以前の形・設定のスイッチ） */
+.mini-map-bar { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11px; color: var(--muted); }
+.classic .mini-map.collapsed .mini-map-view svg { height: 92px; }
+.classic .mini-map { padding: 4px 6px; }
+.classic .dock { gap: 4px; }
+.classic .dock-play { flex-wrap: wrap; }
+.dock .dock-play .play.play { min-width: 104px; }
+.classic .dock .dock-play .play, .classic .dock .dock-play .play[aria-pressed="true"] { flex: none; min-height: 0; border: 1px solid var(--accent); background: #3a2f16; color: var(--text); font-size: inherit; }
+.classic .dock .dock-play .play[aria-pressed="true"] { background: #23324a; border-color: #8fa0ff; }
+.classic .dock-play .fast-end { min-height: 0; }
+.classic #btnMemo, .classic #btnSaveMenu { font-size: 12px; padding: 4px 10px; }
+.classic .log-view { cursor: auto; }
+.battle-main:not(.classic) .log-view { padding-bottom: 38px; }
+
+/* クラシック／シンプルの切り替え */
+.ui-switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.ui-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.ui-knob { position: relative; width: 52px; height: 28px; border-radius: 14px; background: #3a4568; transition: background-color .2s; }
+.ui-knob::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: transform .2s; }
+.ui-switch input:checked + .ui-knob { background: #e8c06a; }
+.ui-switch input:checked + .ui-knob::after { transform: translateX(24px); }
+.ui-switch input:focus-visible + .ui-knob { outline: 2px solid #4fd1c5; outline-offset: 2px; }
+.ui-switch #uiClassicName { color: var(--text); font-weight: 700; }
+.ui-switch:has(input:checked) #uiClassicName, .ui-switch:has(input:not(:checked)) #uiSimpleName { color: var(--muted); font-weight: 400; }
+.ui-switch:has(input:checked) #uiSimpleName { font-weight: 700; }
+.text-size { margin: 4px 16px 8px 0; }
+
+/* 態度の札（題の横に1つ） */
+.dec-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.dec-mood { flex: none; padding: 2px 10px; border: 1px solid currentColor; border-radius: 12px; font-size: 12px; font-weight: 700; color: #d5d9ea; }
+.dec-mood[data-mood="敵対的"] { color: #ff9a8f; } .dec-mood[data-mood="友好的"] { color: #9be0b4; } .dec-mood[data-mood="はぐれ"] { color: #c9b6f0; }
+
+/* 敵の宝具：画面の縁が赤く脈打つ */
+.modal.np-alert::after { content: ""; position: absolute; inset: 0; pointer-events: none; box-shadow: inset 0 0 36px 4px rgba(190, 40, 48, .5), inset 0 0 0 2px rgba(220, 80, 80, .55); animation: npEdge 1.6s ease-out; }
+.modal.np-alert .modal-box { border-color: #d64048; }
+@keyframes npEdge { from { opacity: 0; } } /* 点滅させず、一度だけ静かに染まる（作者 12-22「突然で驚いた」） */
+@media (prefers-reduced-motion: reduce) { .more-btn.glow, .modal.np-alert::after { animation: none; } body, .app-header, .card, .dock { transition: none; } }

@@ -42,7 +42,7 @@ export function siegeMorning(state, api) {
   const cand = state.factions.filter((f) => f !== t && able(f) && !f.split && !pactOf(state, f, t))
     .sort((a, b) => (SIEGE.aggressive.includes(b.master.personality) ? 5 : 0) + threatOf(state, b) - (SIEGE.aggressive.includes(a.master.personality) ? 5 : 0) - threatOf(state, a));
   const a = cand.find((f) => f.id !== state.playerId); if (!a) return;
-  const ok = (f) => f !== a && frelGet(state, a, f) > -30 && !pactOf(state, a, f);
+  const ok = (f) => f !== a && !(f.id === state.playerId && state.talkStage?.[a.id]?.end) && frelGet(state, a, f) > -30 && !pactOf(state, a, f);
   const me = meOf(state);
   // 主人公が組める立場なら、半分は主人公を誘う
   const b = me && me !== t && able(me) && !me.split && ok(me) && !pactOf(state, me, t) && rng.chance(SIEGE.invitePlayer) ? me : cand.find(ok); if (!b) return;

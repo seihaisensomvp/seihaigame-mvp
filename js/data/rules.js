@@ -29,7 +29,7 @@ export const POWER = {
   ],
   // 特性タグ → 加点
   traitBonus: { 神性: 1.5, 魔性: 0.8, 竜種: 2.0, 騎乗: 0.4, 対魔力: 0.6, 気配遮断: 0.4, 狂化: 1.0 },
-  classBonus: { セイバー: 1.5, ランサー: 1.0, アーチャー: 0.8, ライダー: 0.8, キャスター: 0.3, アサシン: 0.0, バーサーカー: 1.2, ルーラー: 1.2 }, // ルーラー：裁定者（β-1）
+  classBonus: { セイバー: 1.5, ランサー: 1.0, アーチャー: 0.8, ライダー: 0.8, キャスター: 0.3, アサシン: 0.0, バーサーカー: 1.2, ルーラー: 1.2, アヴェンジャー: 1.0, シールダー: 0.8, フェイカー: 0.5, グラップラー: 1.0, フォーリナー: 1.2, アルターエゴ: 1.0, プリテンダー: 0.6 }, // ルーラー：裁定者（β-1）
   // バランス補正
   balanceTarget: 30, // 'soft' 'normalize' で基準になる値
 };
@@ -274,15 +274,15 @@ export const BOND = {
   },
   base: 8,
   // 方針の好き嫌いによる変化（1フェイズごと）
-  policyLike: 1, policyDislike: -3,
+  policyLike: 0.5, policyDislike: -3, // 2026-12-12 S1：時間で上がる分を小さく（1→0.5。S1_DRAFT 第7節）
   // 出来事による変化
   event: {
-    battleTogether: 1, enemyDefeated: 4, guardedMaster: 3, sealBoost: 2, sealBoostProud: -1,
+    battleTogether: 2, enemyDefeated: 5, guardedMaster: 4, sealBoost: 2, sealBoostProud: -1, // 2026-12-12 S1：出来事の分を大きく（共に戦う1→2・討つ4→5・守る3→4）
     sealRetreatProud: -4, sealRetreat: 1, manaShort: -2, companionCovered: 1,
   },
   dailyChance: { day: 0.55, night: 0.3 },
   // 日常会話での変化：段階ごとの傾き＋相性÷compatDiv
-  dailyDelta: { low: -1.5, mid: 1, high: 1.5 }, compatDiv: 5, wishDelta: { conflict: -8, synergy: 5, neutral: 1 },
+  dailyDelta: { low: -1.5, mid: 0.5, high: 0.75 }, compatDiv: 5, wishDelta: { conflict: -8, synergy: 5, neutral: 1 }, // 2026-12-12 S1：日常会話の上がり方を半分に（mid 1→0.5・high 1.5→0.75）
   dailyNpcChance: 0.35, // NPC陣営の日常会話（ネタバレ表示で見える）
 };
 
@@ -428,6 +428,8 @@ export const MELEE = {
   switchSpeechChance: 0.35,
   // 即席共闘：自分たちより強い相手がいる時、その場限りで組む
   gangUpChance: 0.5, gangUpMinRel: -20,
+  // 主人公が選ぶ一時共闘（作者 OK 12-20）：候補は仲の良い順に2つまで。受ける確率＝基本＋仲の良さ×係数（同盟・休戦の相手は必ず受ける）
+  pickMax: 2, pickBase: 0.55, pickPerRel: 0.01, pickMin: 0.1, pickMaxP: 0.95, pickRelAfter: 4,
   frelHit: -6,                // 乱戦で殴り合った陣営どうしの友好度
   frelGangUp: 4,              // 即席共闘した陣営どうし
   // 騒乱度（エリアの値）：戦闘・宝具・乱戦で上がり、フェイズごとに下がる
@@ -517,6 +519,7 @@ export const ORIGIN = {
  */
 export const OVERSEER = {
   patternWeights: { 中立: 5, 裏マスター: 2.5, 聖杯狙い: 2.5 },
+  activeChance: 0.85,       // 裏の顔を持つ監督役が、今回の聖杯戦争で実際に暗躍する確率（裏の顔とは別の判定。2026-12-12 作者）。人柄ごとの activeChance が優先
   warnDisturbance: 4.5,       // この騒乱度を超えた戦いの当事者に警告
   bountyCooldown: 20,        // 討伐令が終わってから、次を出すまでのフェイズ
   bountyAfterWarnings: 3,
@@ -530,7 +533,9 @@ export const OVERSEER = {
   leakAmount: 1.2,          // 横流しする情報の量
   secretContractDelay: 3,   // はぐれが現れてから、裏で契約するまでのフェイズ
   revealWhenAlive: 2,       // 表の陣営がこの数以下になったら、隠れていた陣営が正体を現す
-  suspicion: { unfairBounty: 2, nearChurchNight: 1, sealHarvest: 2, leakSeen: 1, threshold: 5 },
+  suspicion: { unfairBounty: 2, nearChurchNight: 1, sealHarvest: 2, leakSeen: 1, crossProbe: 1, dealOffer: 2, dealFeign: 3, threshold: 5 },
+  sureAfterDays: 2, sureAccuseFrel: 10, wrongAccuseFrel: -6, falseSign: { bounty: 0.5, churchNight: 0.5 }, // 誤った告発・公正な監督役の紛らわしい兆し（OVERSEER_DRAFT 2-1・2-2）
+  // 黙って見続けた後の「確信」（試練の幕で2日後・告発の友好度）
   /**
    * スタンス（人柄。data/overseer.js）ごとの補正（P3-3）
    * patternWeights：裏の顔の出やすさ（上の patternWeights の代わり）
@@ -540,7 +545,8 @@ export const OVERSEER = {
    */
   stances: {
     厳格: { patternWeights: { 中立: 8, 裏マスター: 1, 聖杯狙い: 1 }, warnAdd: -0.25, lookAway: 0, warnSkip: 0, bountyAfter: 3, cooldownMul: 1, bountyMaxAdd: 0, manipMul: 1.2, leakMul: 0.8 },
-    策謀家: { patternWeights: { 中立: 3, 裏マスター: 3, 聖杯狙い: 4 }, warnAdd: 0, lookAway: 0.6, warnSkip: 0.15, bountyAfter: 3, cooldownMul: 0.8, bountyMaxAdd: 0, manipMul: 0.7, leakMul: 1.3 },
+    策謀家: { patternWeights: { 中立: 3, 裏マスター: 3, 聖杯狙い: 4 }, activeChance: 0.7, // 策謀家は機を待つ（見本の監督役が暗躍するのが半々になるように）
+      warnAdd: 0, lookAway: 0.6, warnSkip: 0.15, bountyAfter: 3, cooldownMul: 0.8, bountyMaxAdd: 0, manipMul: 0.7, leakMul: 1.3 },
     苛烈: { patternWeights: { 中立: 5, 裏マスター: 1.5, 聖杯狙い: 2.5 }, warnAdd: -0.5, lookAway: 0.2, warnSkip: 0, bountyAfter: 2, cooldownMul: 0.7, bountyMaxAdd: 1, manipMul: 1, leakMul: 1 },
     傍観: { patternWeights: { 中立: 5, 裏マスター: 3, 聖杯狙い: 1 }, warnAdd: 0.3, lookAway: 0.7, warnSkip: 0.45, bountyAfter: 5, cooldownMul: 1.5, bountyMaxAdd: -1, manipMul: 1.3, leakMul: 0.8 },
   },
@@ -549,15 +555,16 @@ export const OVERSEER = {
 
 /**
  * 召喚・契約時の最初の問いかけ（主人公が選ぶ）と、英霊の反応による絆の増減の既定値。
+ * 説明には英霊の反応を書かない（作者 12-22：反応は選んだ後に知りたい）。使う令呪だけは先に見せる。
  * サーヴァントデータの「契約応答.願いは: +6|「…」」で個別に上書きできる。
  */
 export const CONTRACT_TALK = {
   questions: {
-    願いは: { label: '「お前の願いは？」', desc: '英霊の願いを問う。願いに誇りを持つ英霊は喜ぶ' },
-    真名は: { label: '「真名は？」', desc: '名を問う。名乗りたがりの英霊は答え、隠したがる英霊は嫌がる' },
-    何者だ: { label: '「……何者だ？」', desc: '警戒を隠さず問う。尊大な英霊は気分を害する' },
-    よろしく: { label: '「よろしく」', desc: 'まずは挨拶。礼儀を重んじる英霊は好ましく思う' },
-    令呪: { label: '令呪を見せて従わせる', desc: '令呪を1画使い、主従の上下をはっきりさせる。真名も言わせるが、絆は大きく下がる' },
+    願いは: { label: '「お前の願いは？」', desc: '英霊の願いを問う' },
+    真名は: { label: '「真名は？」', desc: '名を問う' },
+    何者だ: { label: '「……何者だ？」', desc: '警戒を隠さず問う' },
+    よろしく: { label: '「よろしく」', desc: 'まずは挨拶' },
+    令呪: { label: '令呪を見せて従わせる', desc: '令呪を1画使い、主従の上下をはっきりさせる' },
   },
   base: { 願いは: 3, 真名は: 0, 何者だ: -3, よろしく: 2, 令呪: -12 },
   tone: {
@@ -681,8 +688,16 @@ export const CLASS_PROFILE = {
   ライダー: { strengths: ['機動', '騎乗'], weaknesses: ['燃費'], mods: { 機動: { arrive: 0.15 }, 燃費: { npCost: 1.15 } } },
   キャスター: { strengths: ['陣地', '魔術'], weaknesses: ['白兵'], mods: { 陣地: { homeDef: 1.25 }, 魔術: { insight: 1.15 }, 白兵: { atk: 0.85 } } },
   アサシン: { strengths: ['気配遮断', '暗殺'], weaknesses: ['正面戦闘'], mods: { 気配遮断: { ambush: 0.15 }, 暗殺: { masterTarget: 0.08 }, 正面戦闘: { atk: 0.92 } } },
-  ルーラー: { strengths: ['真名看破', '中立', '聖杯の後ろ盾'], weaknesses: ['奇襲'], mods: { 真名看破: { insight: 1.15 }, 聖杯の後ろ盾: { upkeep: 0.7 }, 奇襲: { ambush: -0.1 } } }, // 聖杯の後ろ盾：令呪がない代わりに、維持の魔力×0.7 // 中立：同盟を持ちかけられやすい（ruler.js）
+  ルーラー: { strengths: ['真名看破', '中立', '聖杯の後ろ盾', '裁定者の権威'], weaknesses: ['奇襲'], mods: { 真名看破: { insight: 1.15 }, 聖杯の後ろ盾: { upkeep: 0.7 }, 裁定者の権威: { dmgTaken: 0.93, foeCost: 1.1 }, 奇襲: { ambush: -0.1 } } }, // 裁定者の権威（作者 2026-12-10）：受けるダメージ×0.93・戦う相手の魔力消費（通常攻撃・宝具）×1.1 // 聖杯の後ろ盾：令呪がない代わりに、維持の魔力×0.7 // 中立：同盟を持ちかけられやすい（ruler.js）
   バーサーカー: { strengths: ['狂化'], weaknesses: ['燃費', '撤退', '会話'], mods: { 狂化: { atk: 1.12 }, 燃費: { upkeep: 1.2 }, 撤退: { retreat: -0.2 } } },
+  // エクストラクラス（大アルカナ「世界」・ARCANA_DRAFT 第6節。2026-12-14 作者OK）。独自の仕組みは core/extraClass.js
+  アヴェンジャー: { strengths: ['復讐者', '自己回復', '忘却補正'], weaknesses: ['協調'], mods: {} }, // 協調：同盟を結びにくい・絆の伸び×0.8（extraClass.js）
+  シールダー: { strengths: ['守護', '対魔力'], weaknesses: ['攻め手'], mods: { 守護: { dmgTaken: 0.88 }, 攻め手: { atk: 0.88 } } }, // 守りの誓い（extraClass.js）
+  フェイカー: { strengths: ['単独行動', '偽装工作'], weaknesses: ['正面戦闘'], mods: { 単独行動: { upkeep: 0.85 }, 正面戦闘: { atk: 0.92 } } }, // 不和（extraClass.js）
+  グラップラー: { strengths: ['白兵', '頑健'], weaknesses: ['間合い'], mods: { 頑健: { dmgTaken: 0.95, upkeep: 0.9 } } }, // 白兵（格闘技のランク）・間合い（狙撃）・組み討ちは extraClass.js（ARCANA_DRAFT 6-6）
+  フォーリナー: { strengths: ['狂気', '領域外の生命'], weaknesses: ['異質'], mods: {} }, // 心を乱す効果が効かない・手がかりが出にくい／痕跡が濃い・監督役に疑われやすい・侵食（6-7）
+  アルターエゴ: { strengths: ['側面', '障りの無い真名'], weaknesses: ['欠けた霊基'], mods: {} }, // 側面の効き目・本体への想いは extraClass.js（6-8）
+  プリテンダー: { strengths: ['羽織った役', '語り'], weaknesses: ['虚飾'], mods: {} }, // 役・仮面の剣劇は extraClass.js（6-9）
 };
 
 /** 宝具の燃費段階（宝具1回の魔力消費で決まる。データで「宝具燃費: 重」と上書きも可） */
@@ -847,10 +862,10 @@ export const VOW = {
   fulfillBond: '絆',     // 英霊のために：聖杯を逃しても、絆がこの段階なら誓いは果たされる
   safeKin: ['平穏', '疎開'], // 守護：最後にこの状態なら「無事」
   // 誓いの候補の点数（高い順に並べる。最初の選択肢がおすすめ）
-  score: { fit: 2, guardHasTarget: 2, servantCompat: 1, servantBond: 1, servantConflict: -1, rivalHasTarget: 2, truthHint: 1 },
+  score: { fit: 2, guardHasTarget: 2, servantCompat: 1, servantBond: 1, servantConflict: -1, rivalHasTarget: 2, truthHint: 1, wishHas: 1 },
   show: 3,               // 誓いの場面に出す候補の数（点数の高い順。ほかに「何も誓わない」）
   fit: { guard: { 良心: 1 }, servant: { 良心: 1, 正々堂々: 1 }, survive: { 生存: 1, 冷徹: 1 }, rival: { 復讐: 1 }, truth: { 探究: 1 }, pride: { 正々堂々: 1 } },
-  order: ['guard', 'rival', 'servant', 'truth', 'pride', 'survive'], // 同点の時に先に並べる順
+  order: ['guard', 'rival', 'servant', 'wish', 'truth', 'pride', 'survive'], // 同点の時に先に並べる順
   // ---- P4-5 ②：宿敵・真実・誇り ----
   rivalFix: 30,          // 宿敵：この執着（因縁を含む）以上の相手がいれば候補
   truthInsight: 2,       // 真実：試練で「調べる」と、聖杯の真実への手がかり

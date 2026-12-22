@@ -9,6 +9,7 @@
 //  DOMには触れない。
 // =============================================================
 import * as RL from './ruler.js';
+import { STANCE } from '../data/stance.js';
 import { FAME } from '../data/drama.js';
 import { INTEL, COMPANION_DEFAULT } from '../data/rules.js';
 import { resolveRelation, safeLook } from './dialogue.js';
@@ -207,7 +208,8 @@ export function gainIntel(state, obs, tgt, type, opt = {}) {
   // 情報の操作（英雄議事録の検閲など）：対象についての手がかりが入りにくい
   const dmp = state.intelDamp?.[tgt.id]; const pi = state.phaseIndex ?? 0;
   const damp = (dmp?.all && dmp.all.until >= pi ? dmp.all.mul : 1) * (dmp?.by?.[obs.id] && dmp.by[obs.id].until >= pi ? dmp.by[obs.id].mul : 1);
-  const gain = r2(INTEL.base[type] * amount * w * bm * ins.mul * v * hypMul * vm.m * cm.m * (type === 'np' || type === 'declare' ? 1 : damp));
+  const cov = tgt.activity === '日常' && tgt.lifeStance?.type === 'cover' && !tgt.dailyOff ? STANCE.coverIntelMul : 1; // 日常を目隠しにしている（Ver.0.50.0）
+  const gain = r2(INTEL.base[type] * amount * w * bm * ins.mul * v * hypMul * vm.m * cm.m * cov * (type === 'np' || type === 'declare' ? 1 : damp));
   const before = rec.pct;
   rec.points = r2(rec.points + gain);
   rec.contacted = true;
@@ -221,10 +223,13 @@ export function gainIntel(state, obs, tgt, type, opt = {}) {
     clue = nextClue(rec, tgt);
     if (clue) { rec.clues.push(clue); if (clue.tier === 'late') rec.decisive = true; }
   }
+  // プリテンダー：羽織った役（推理は、最初はその役にたどり着く。ARCANA_DRAFT 6-9）
+  let roleNew = null;
+  if (tgt.servant.role && !tgt.servant.unmasked && !rec.roleSet && !opt.full) { rec.roleSet = true; rec.hypothesis = tgt.servant.role; roleNew = rec.hypothesis; }
   // 仮説が崩れる（中盤以降の手がかりで）
   let hypothesisBroken = null;
   if (rec.hypothesis && ((clue && clue.tier !== 'early') || (rec.score >= effDifficulty(rec, tgt) && state.rng.chance(0.5)))) {
-    hypothesisBroken = rec.hypothesis; rec.hypothesis = null;
+    hypothesisBroken = rec.hypothesis; rec.hypothesis = null; roleNew = null;
     rec.points = r2(rec.points + INTEL.hypothesisClearBonus);
     recompute(rec, obs, tgt);
   }
@@ -247,7 +252,7 @@ export function gainIntel(state, obs, tgt, type, opt = {}) {
   const stageUp = before < INTEL.stageThresholds.high && rec.pct >= INTEL.stageThresholds.high && !revealedNow ? 'high'
     : before < INTEL.stageThresholds.mid && rec.pct >= INTEL.stageThresholds.mid ? 'mid' : null;
   return {
-    gain, before, after: rec.pct, revealedNow, guessRight: revealedNow && rec.guess === tgt.servant.name, clue, stuck, stageUp, hypothesisNew, hypothesisBroken,
+    gain, before, after: rec.pct, revealedNow, guessRight: revealedNow && rec.guess === tgt.servant.name, clue, stuck, stageUp, hypothesisNew: hypothesisNew || roleNew, hypothesisBroken,
     detail: `${INTEL.typeLabel[type]}${INTEL.base[type]}×量${r2(amount)}×推理重み${w}×因縁${bm}(${bond.label})×洞察${ins.baseMul}${ins.comp !== 1 ? `×同行者${ins.comp}` : ''}${hypMul !== 1 ? `×仮説の迷走${hypMul}` : ''}${vm.notes.length ? `×${vm.notes.join('×')}` : ''}${cm.note ? `×${cm.note}` : ''}×乱数${v} = +${gain}点 ／ 点${rec.points}+補正${rec.flat}=${rec.score} ÷ 推理難度${effDifficulty(rec, tgt)}${rec.diffReduce ? `（調査で−${Math.round(rec.diffReduce * 100)}%）` : ''}${rec.decisive ? ' ／ 決め手あり' : ' ／ 決め手なし'}`,
   };
 }

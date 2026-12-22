@@ -9,12 +9,13 @@
 //   ・宝具が複数あれば、ふだんは1つ目、追い詰められた時・決戦・主の命令では最もランクの高い「奥の手」
 // =============================================================
 const FAMILY = {
-  release: /魔力放出/,
-  charisma: /カリスマ|蔵知の司書/, // 蔵知の司書（カッサンドロス）：軍略・カリスマ系の複合
+  release: /魔力放出|鬼種の魔/, // 鬼種の魔：天性の魔・怪力・カリスマ・魔力放出の複合（150節）
+  charisma: /カリスマ|蔵知の司書|鬼種の魔/, // 蔵知の司書（カッサンドロス）：軍略・カリスマ系の複合
   intuition: /直感|心眼/,
   endure: /続行|不屈|不死身/,
   reset: /仕切り直し|パニックカット/, // 戦いから離脱する力：撤退しやすい（ランク×4%）
   empire: /帝国継承/,   // 国家規模の戦闘続行（ペルディッカス）：自分は聖杯戦争で一度、同盟・共闘の相手も一度だけ踏みとどまる
+  sowa: /^宗和の心得/,  // 相手の心眼・直感・見切りをランク分打ち消す（150節）
 };
 import { sealSkillMul } from './sealBoost.js';
 import { tacBreath } from './command.js'; // 息を合わせる：スキル×1.1
@@ -44,8 +45,27 @@ export function boundSkills(s) {
 }
 /** スキルの実効ランク（装甲で上がる分を含む） */
 export const skillValue = (s, k) => { const b = boundSkills(s)?.find(([n]) => k.name.startsWith(n)); return b ? Math.max(k.value || 0, b[1]) : (k.value || 0); };
-const rankOf = (s, re) => Math.max(0, ...(s.skills || []).filter((k) => re.test(k.name)).map((k) => skillValue(s, k)));
-export const skillRank = (f, fam) => rankOf(f.servant, FAMILY[fam]);
+// 複合スキル（鬼種の魔など）：内包するスキルの効きは、設定のランクではなく「スキル内訳」で個別に決める（DESIGN 150節・作者の方針 2026-12-09）
+//   例）スキル内訳.鬼種の魔: 天性の魔=A, 怪力=C, カリスマ=D, 魔力放出=C ／ 書いていない内包スキルは、複合スキルのランクのまま
+export const COMPOSITE = { 鬼種の魔: ['天性の魔', '怪力', 'カリスマ', '魔力放出'], 酒豪: ['精神汚染', '血濡れの蛮勇', '傍若無人'] }; // 酒豪：張飛（作者 2026-12-10。DESIGN 153節）
+const PART_OF_FAMILY = { release: '魔力放出', charisma: 'カリスマ' };
+const rv = (t) => { const m = String(t || '').toUpperCase().match(/(EX|[A-E])(\+*)/); return m ? RV[m[1]] + m[2].length * 0.5 : null; };
+/** 複合スキル k の内包スキル part の効き（ランクの値） */
+export function partValue(s, k, part) {
+  const comp = Object.keys(COMPOSITE).find((c) => k.name.startsWith(c));
+  if (!comp) return null;
+  const src = [].concat(s?.skillParts?.[comp] || []).join(',');
+  const hit = src.split(/[,、，]/).map((x) => x.trim()).find((x) => x.startsWith(part));
+  const v = hit ? rv(hit.slice(part.length).replace(/^[=＝:：\s]+/, '')) : null;
+  return v ?? skillValue(s, k);
+}
+/** 内包スキルも含めた、あるスキル名のいちばん高い効き（怪力・天性の魔など。signature.js から） */
+export function partRank(f, re, part) {
+  const s = f?.servant; if (!s) return 0;
+  return Math.max(0, ...(s.skills || []).map((k) => (re.test(k.name) && !Object.keys(COMPOSITE).some((c) => k.name.startsWith(c)) ? (k.value || 0) : COMPOSITE[Object.keys(COMPOSITE).find((c) => k.name.startsWith(c))]?.includes(part) ? partValue(s, k, part) : 0)));
+}
+const rankOf = (s, re, fam) => Math.max(0, ...(s.skills || []).filter((k) => re.test(k.name)).map((k) => (PART_OF_FAMILY[fam] && Object.keys(COMPOSITE).some((c) => k.name.startsWith(c)) ? partValue(s, k, PART_OF_FAMILY[fam]) : skillValue(s, k))));
+export const skillRank = (f, fam) => rankOf(f.servant, FAMILY[fam], fam);
 
 /** 本気かどうか（魔力放出を使う） */
 export function isSerious(state, atk, def) {
@@ -74,7 +94,7 @@ export function attackValue(state, atk, def, used) {
 }
 /** 受ける側の軽減（カリスマ・直感／心眼） */
 export function defenseMul(def, atk = null) {
-  const ch = hasFounding(atk) ? 0 : skillRank(def, 'charisma'); const it = skillRank(def, 'intuition'); // 建国の相：相手のカリスマを打ち消す
+  const ch = hasFounding(atk) ? 0 : skillRank(def, 'charisma'); const it = Math.max(0, skillRank(def, 'intuition') - (atk ? skillRank(atk, 'sowa') : 0)); // 建国の相：相手のカリスマを打ち消す／宗和の心得：心眼・直感を打ち消す
   return (1 - it * SKILL_FX.intuitionPerRank) / (1 + ch * SKILL_FX.charismaPerRank);
 }
 
@@ -231,3 +251,53 @@ function pactOfLocal(state, a, b) {
   if (!p || p.until < state.phaseIndex) return null;
   return p;
 }
+
+// ---------- 船の宝具・航海術・皇帝の使節（150節。signature.js から再公開。classActs.js・diplomacy.js から使う） ----------
+const SHIP_RE = /船|艦|舟|帆/;
+const sv1 = (f, re) => Math.max(0, ...(f?.servant?.skills || []).filter((k) => re.test(k.name)).map((k) => k.value || 0));
+export const isShipNP = (np) => SHIP_RE.test(`${np?.name || ''}${np?.type || ''}${np?.desc || ''}`);
+export const hasShipNP = (f) => (f?.servant?.noblePhantasms || []).some(isShipNP);
+export const navRank = (f) => (hasShipNP(f) ? sv1(f, /^航海術/) : 0);
+export const envoyBonus = (f) => { const r = sv1(f, /使節/); return r ? ['皇帝の使節', Math.round(r * 3)] : null; };
+
+// ---------- 酒豪（張飛。DESIGN 153節）：循環を避けるため、絆と酒の部分はここに置く ----------
+export const SK153 = { pollutionMul: { 1: 0.85, 2: 0.8, 3: 0.75, 4: 0.7, 5: 0.6, 6: 0.5 }, valorAtk: 0.0125, valorDef: 0.01, critPer: 0.016, critMul: 1.5, noFlee: 0.1, noFleeNpc: 0.5, sakeDays: 3, sakeBond: 2, grumpyBond: 0.8, grumpyWill: 5, npcSake: 0.5 };
+export const flagOn = (f, key) => /^(はい|する|true|yes|○|〇)/i.test(String([].concat(f?.servant?.npEffect?.[key] || '')[0] || '').trim());
+export const pollutionRank = (f) => partRank(f, /^精神汚染/, '精神汚染');
+/** 精神汚染：絆の上がり幅が下がる。マスターも精神汚染なら下がらない。張飛は善のマスターなら下がらない（宝具効果.善の主には汚染が及ばない） */
+export function pollutionBondMul(f) {
+  const r = Math.round(pollutionRank(f)); if (!r) return 1;
+  if (/精神汚染/.test(JSON.stringify([f.master?.traits, f.master?.tokugi, f.master?.ability, f.master?.memo]))) return 1;
+  if (flagOn(f, '善の主には汚染が及ばない') && /善/.test(f.master?.alignment || '')) return 1;
+  return SK153.pollutionMul[Math.min(6, r)] || 1;
+}
+/** 酒：酒が出た（お出かけ・食事） */
+export function sakeDrunk(state, f, api) {
+  if (!f || !(f.servant?.skills || []).some((k) => /^酒豪/.test(k.name))) return 0;
+  const was = f._grumpy; f._sakeDay = state.turn; f._grumpy = false;
+  if (was && api) api.log(state, 'narr', `{{S:${f.id}}}が杯を干し、豪快に笑った。――機嫌が直ったらしい。`, '酒豪：酒にありついた（不機嫌が直った）', { factions: [f.id] });
+  return SK153.sakeBond;
+}
+export const grumpyBondMul = (f) => (f?._grumpy ? SK153.grumpyBond : 1);
+
+// ---------- 毘沙門の加護（田村麻呂。DESIGN 154節）：幸運を内部で1ランク上として扱う・幸運が下がらない ----------
+export const bishamon = (s) => (s?.skills || []).some((k) => /^毘沙門の加護/.test(k.name));
+/** 判定に使う幸運（表示のランクは変えない） */
+export const effLuk = (s, st = s?.combatStats || s?.stats) => (st?.luk || 0) + (bishamon(s) ? 1 : 0);
+
+// ---------- 八幡の加護（与一。弓矢作成として働く。DESIGN 155節） ----------
+export const SK155 = { arrowPer: 0.03, costPer: 0.05, npSnipeMul: 2.2, npSnipeRange: 3, npIntel: 1.2 };
+export const hachimanRank = (f) => Math.max(0, ...(f?.servant?.skills || []).filter((k) => /^八幡の加護/.test(k.name)).map((k) => skillValue(f.servant, k)));
+const ARROW_RE = /矢|弓/;
+/** 矢を使う攻撃か：snipe＝狙撃／attack＝通常攻撃（アーチャーか出典タグに弓）／np＝宝具（説明に矢・弓） */
+export function isArrow(f, kind, np = null) {
+  if (kind === 'snipe') return true;
+  if (kind === 'attack') return f?.servant?.class === 'アーチャー' || (f?.servant?.originTags || []).some((t) => ARROW_RE.test(t));
+  return ARROW_RE.test(`${np?.name || ''}${np?.desc || ''}`);
+}
+/** 矢の攻撃の威力：×(1＋ランク×3%) */
+export const arrowMul = (f, kind, np = null) => { const r = hachimanRank(f); return r && isArrow(f, kind, np) ? Math.round((1 + r * SK155.arrowPer) * 100) / 100 : 1; };
+/** 狙撃の魔力：魔力で矢を作る ×(1−ランク×5%) */
+export const arrowCostMul = (f) => { const r = hachimanRank(f); return r ? Math.round((1 - r * SK155.costPer) * 100) / 100 : 1; };
+/** 宝具で狙撃（宝具効果.宝具で狙撃。与一だけ） */
+export const canNpSnipe = (f) => flagOn(f, '宝具で狙撃');

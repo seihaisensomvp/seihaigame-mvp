@@ -6,6 +6,8 @@
 //   ・残り2陣営の夜：「最後の夜」の語り
 // =============================================================
 import { pickTemplate, render, secondOf } from './dialogue.js';
+import { pactOf, pairKey } from './bond.js';
+import { shortestPath } from './mapgen.js';
 
 const S = (f) => `{{S:${f.id}}}`;
 export const ENDGAME = {
@@ -27,6 +29,35 @@ export function retreatPenalty(state, a, b, rel) {
   // 気配遮断を持つ英霊（アサシンなど）は、闇に紛れて退くのが本分：しにくさは半分
   if (v && (a.servant.class === 'アサシン' || (a.servant.skills || []).some((k) => /気配遮断/.test(k.name)))) { v /= 2; why.push('気配遮断で半減'); }
   return { v: Math.round(v * 100) / 100, why };
+}
+
+// ---------- 最後の二騎：決着がつくまで（作者 12-22「戦って撤退だけで終わったり、何も起こらずに日が過ぎている」） ----------
+//   ・残り2騎（同盟でない）になった、次の時間帯から、その2騎の戦いは、どちらかが倒れるまで終わらない（撤退なし）
+//   ・1日たっても決着がつかなければ、次の夜に落ち合う場所が決まり、必ず戦う（避ける・話すは選べない）
+export const LAST_TWO = { settleAfter: 4, maxRounds: 14, heatFrom: 4, heat: 0.12 }; // settleAfter：時間帯の数／heat：4合目から、1合ごとに互いの攻撃が上がる
+/** 残っている2騎（同盟なら null） */
+export function lastTwo(state) { const L = alive(state); return L.length === 2 && pactOf(state, L[0], L[1])?.type !== '同盟' ? L : null; }
+const keyOf = (L) => L.map((f) => f.id).sort().join('|');
+/** この2騎の戦いは、決着がつくまで続くか */
+export function toTheEnd(state, a, b) { const L = lastTwo(state); return !!L && L.includes(a) && L.includes(b) && state.lastTwo?.key === keyOf(L); }
+/** 約束の夜が決まった後か（避けられない） */
+export const mustSettle = (state, a, b) => !!state.duel?.final && toTheEnd(state, a, b);
+/** 時間帯の始まり：2騎になったことを知らせ、1日たったら落ち合う場所を決める */
+export function lastTwoPhase(state, api) {
+  if (state.over) return;
+  const L = lastTwo(state); if (!L) { if (state.duel?.final) state.duel = null; return; }
+  const [a, b] = L; const mine = L.some((f) => f.id === state.playerId); const fx = { factions: L.map((f) => f.id), important: true, keep: true };
+  if (state.lastTwo?.key !== keyOf(L)) {
+    state.lastTwo = { key: keyOf(L), at: state.phaseIndex };
+    if (mine) api.log(state, 'system', '残るは二騎。ここから先の戦いは、どちらかが倒れるまで終わらない（撤退なし）。', '', fx);
+    return;
+  }
+  if (state.duel?.final || state.phaseIndex - state.lastTwo.at < LAST_TWO.settleAfter) return; // 前からの決戦の約束が果たされずに残っていても、ここで結び直す
+  const p = shortestPath(state.map, a.location, b.location) || [a.location];
+  const area = state.map.byId[p[p.length >> 1]] || state.map.byId[a.location];
+  delete state.pacts?.[pairKey(a.id, b.id)]; // 休戦も、ここまで
+  state.duel = { a: a.id, b: b.id, area: area.id, at: state.phaseIndex, final: true };
+  if (mine) api.log(state, 'system', `次の夜、${area.name}で最後の決着をつける（撤退なし。それまでに備えを）。`, `残り2騎のまま${LAST_TWO.settleAfter}時間帯：決着の夜を決める`, fx);
 }
 
 const T = {

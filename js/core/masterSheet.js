@@ -5,6 +5,7 @@
 // =============================================================
 import { PARAMS, PROF_FROM, APTITUDE_VIEW, ROLE_TYPES, EXTRA_ROLES, FATES, BIG5, DESIRE_TO_WISH, PERKS, FEAR_TRIGGERS, FEAR_EFFECT } from '../data/masterSheet.js';
 import * as MY from './mystic.js';
+import { SPEECH_TYPES, SPEECH_TRUE_BOND, CORE_TYPES, BODY_TYPES } from '../data/speech.js';
 import { ACTIVITY } from '../data/rules.js';
 
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -54,6 +55,49 @@ export function parseSheet(raw, first, all) {
     perks,
   };
 }
+
+/** 話し方の型（作者 OK 12-17）：明示が無ければキャラシートから。シートが無ければ性格から */
+export function speechOf(m) {
+  if (!m) return '落ち着いた';
+  if (SPEECH_TYPES[m.speech]) return m.speech;
+  const B = m.sheet?.big5 || {};
+  if (!Object.keys(B).length) return { 好戦: 'ぶっきらぼう', 慎重: '丁寧', 狡猾: '丁寧', 研究者: '落ち着いた' }[m.personality] || '落ち着いた';
+  const g = (k) => B[k] ?? 3;
+  const noble = (m.affilTags || []).includes('名門魔術家') || (m.sheet?.params?.家 ?? 3) >= 5;
+  if (m.age && m.age <= 12) return '無邪気';
+  if ((m.age || 0) >= 60 || (g('開放性') <= 2 && noble)) return '古風';
+  if (g('協調性') <= 2 && g('誠実性') >= 4 && g('神経症傾向') <= 2) return '慇懃';
+  if (g('協調性') <= 2 && g('外向性') >= 4) return '尊大';
+  if (g('外向性') >= 4 && g('協調性') >= 4) return '軽口';
+  if (g('協調性') >= 4 && g('誠実性') >= 4) return '丁寧';
+  if (g('協調性') <= 2) return 'ぶっきらぼう';
+  return '落ち着いた';
+}
+/** 本性の型（追い詰められた時の崩れ方。プレイヤーには見せない） */
+export function coreOf(m) {
+  if (CORE_TYPES.includes(m?.core)) return m.core; // キャラシートに「本性」と書いてあれば、それ
+  const B = m?.sheet?.big5 || {}; const g = (k) => B[k] ?? 3;
+  if (!Object.keys(B).length) return { 好戦: '牙をむく', 慎重: '取り乱す', 狡猾: '冷え切る', 研究者: '冷え切る' }[m?.personality] || '意地を張る';
+  if (g('協調性') <= 2 && g('神経症傾向') <= 2 && g('開放性') >= 4) return '昂る';
+  if (g('協調性') <= 2) return '牙をむく';
+  if (g('神経症傾向') >= 4) return '取り乱す';
+  if (g('協調性') >= 4 && g('外向性') <= 2) return 'すがる';
+  if (g('協調性') >= 4 && g('誠実性') >= 4 && g('神経症傾向') <= 2) return '自分を投げ出す';
+  if (g('神経症傾向') <= 2) return '冷え切る';
+  if (g('誠実性') >= 4) return '意地を張る';
+  return '意地を張る';
+}
+
+/** 本性の二段目（一部の主人公だけ。キャラシートの「本性の二段目」。無ければ null） */
+export const core2Of = (m) => (CORE_TYPES.includes(m?.core2) && m.core2 !== coreOf(m) ? m.core2 : null);
+/** 今の話し方（二面性：素の話し方があり、英霊との絆が「信頼」以上なら素に切り替わる） */
+export function speechNow(f) {
+  const m = f?.master;
+  if (m && SPEECH_TYPES[m.speechTrue] && (f.bond ?? 0) >= SPEECH_TRUE_BOND) return m.speechTrue;
+  return speechOf(m);
+}
+/** 体の状態（なし／傷／病／欠け） */
+export const bodyOf = (m) => (BODY_TYPES.includes(m?.body) ? m.body : 'なし');
 
 /** キャラシートから、ゲームの値を裏で計算して master に書き込む（明示された値があればそちらを優先） */
 export function applySheet(m, sheet, explicit = {}) {

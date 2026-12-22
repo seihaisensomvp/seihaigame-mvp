@@ -13,6 +13,7 @@ import { classMod } from './classes.js';
 import { frelAdd, pactOf } from './bond.js';
 import { addFix, track } from './drama.js';
 import { shortestPath } from './mapgen.js';
+import { arrowMul, arrowCostMul, SK155 } from './skillFx.js';
 
 const S = (f) => `{{S:${f.id}}}`;
 export const SNIPE = {
@@ -31,11 +32,11 @@ export function snipeAt(s, f, t, api, opt = {}) {
   const area = s.map.byId[t.location]; const spot = f.location;
   // 同じ場所から続けて撃つと、読まれる
   const prev = f.snipeSpot;
-  const n = prev && prev.area === spot && s.phaseIndex - prev.at <= SNIPE.sameSpotSlots ? prev.n + 1 : 1;
-  f.snipeSpot = { area: spot, n, at: s.phaseIndex };
+  const n = opt.np ? 1 : prev && prev.area === spot && s.phaseIndex - prev.at <= SNIPE.sameSpotSlots ? prev.n + 1 : 1; // 宝具の狙撃は必中：読まれない
+  if (!opt.np) f.snipeSpot = { area: spot, n, at: s.phaseIndex };
   const read = Math.max(SNIPE.readMin, 1 - SNIPE.readStep * (n - 1));
   const miss = Math.min(SNIPE.missMax, SNIPE.missStep * (n - 1));
-  const cost = f.sc.mana.costs.attack; api.spendMana(s, f, cost);
+  const cost = Math.round((opt.np ? f.sc.mana.costs.np : f.sc.mana.costs.attack * arrowCostMul(f)) * 100) / 100; api.spendMana(s, f, cost); // 八幡の加護：魔力で矢を作る（155節）
   const before = r1(t.sHp);
   const fx = { factions: [f.id, t.id] };
   let dmg = 0; let missed = false;
@@ -43,14 +44,14 @@ export function snipeAt(s, f, t, api, opt = {}) {
     missed = true;
     api.log(s, 'narr', `矢は読まれていた。${S(t)}は寸前で身をかわした。――同じ場所から撃ちすぎたのだ。`, `狙撃が外れた（同じ場所から${n}発目：外れやすさ${Math.round(miss * 100)}%）`, fx);
   } else {
-    dmg = Math.max(3, Math.round(f.sc.combat.atk * 1.6 * DR.snipeDmg * classMod(f, 'snipe') * (1 + area.visibility * 0.05) * s.rng.range(0.85, 1.15) * read * (opt.mul || 1) - t.sc.combat.def * 0.3 * classMod(t, 'snipeDef')));
+    dmg = Math.max(3, Math.round(f.sc.combat.atk * 1.6 * DR.snipeDmg * classMod(f, 'snipe') * (1 + area.visibility * 0.05) * s.rng.range(0.85, 1.15) * read * (opt.mul || 1) * arrowMul(f, 'snipe') * (opt.np ? SK155.npSnipeMul : 1) - t.sc.combat.def * 0.3 * classMod(t, 'snipeDef')) * (t.servant?.class === 'グラップラー' ? 1.15 : 1)); // グラップラー：間合い（ARCANA_DRAFT 6-6）
     t.sHp = opt.inBattle ? Math.max(0, t.sHp - dmg) : Math.max(1, t.sHp - dmg);
     const r = dmg / t.sMaxHp;
     const how = t.sHp <= 0 ? '致命の一矢だった' : r >= 0.3 ? '深手を負わせた' : r >= 0.15 ? '確かな手応えがあった' : 'かすめただけだった';
-    api.log(s, 'narr', `矢は${area.name}の${S(t)}を捉えた。――${how}。（霊基 ${before}→${r1(t.sHp)}、−${dmg}）`, `狙撃の結果${n > 1 ? `（同じ場所から${n}発目：威力×${Math.round(read * 100) / 100}）` : ''}／ 魔力−${cost}`, fx);
+    api.log(s, 'narr', opt.np ? `矢は、${area.name}の${S(t)}を正確に射抜いた。――${how}。（霊基 ${before}→${r1(t.sHp)}、−${dmg}）` : `矢は${area.name}の${S(t)}を捉えた。――${how}。（霊基 ${before}→${r1(t.sHp)}、−${dmg}）`, `狙撃の結果${n > 1 ? `（同じ場所から${n}発目：威力×${Math.round(read * 100) / 100}）` : ''}／ 魔力−${cost}`, fx);
   }
   // 狙撃された側の反応：怒り・追跡・執着
-  api.intelEvent(s, t, f, 'sense', { amount: 0.8 });
+  api.intelEvent(s, t, f, opt.np ? 'np' : 'sense', { amount: opt.np ? SK155.npIntel : 0.8 }); // 宝具の狙撃：宝具を見られる（真名の手がかり）
   frelAdd(s, f, t, -6);
   track(s, t, f, PPD);
   addFix(s, t, f, 'servant', SNIPE.fix + (dmg / t.sMaxHp >= 0.15 ? SNIPE.fixHeavy : 0), '狙撃された', api);

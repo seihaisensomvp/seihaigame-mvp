@@ -9,7 +9,7 @@ import * as E from '../core/engine.js';
 
 export const SAVE_VERSION = 1;
 const KEY = 'seihai-saves-v1';
-export const SLOTS = ['auto', '1', '2', '3'];
+export const SLOTS = ['auto', 'prev', '1', '2', '3']; // prev＝ひとつ前の続き（別のゲームのオートセーブに押し出されたもの）
 
 /** いま遊んでいるゲームの記録 */
 export const J = { dataStr: null, opts: null, ops: [], custom: null };
@@ -31,7 +31,7 @@ export function resolveDecision(s, key) { rec(['r', key]); return E.resolveDecis
 export function executeDecision(s, key, target) { rec(['x', key, target]); return E.executeDecision(s, key, target); }
 export function setDestination(s, area) { rec(['d', area]); return E.setDestination(s, area); }
 export function servantTalk(s, topic, opt) { rec(['c', topic, opt]); return E.servantTalk(s, topic, opt); }
-export const { decisionStatus, decisionTargets } = E;
+export const { decisionStatus, decisionTargets, hasClue } = E;
 
 /** 記録から状態を作り直す */
 export function rebuild(save) {
@@ -76,8 +76,12 @@ function summary(s) {
 export function saveTo(slot, state, ui = {}) {
   if (!J.dataStr) return { ok: false, reason: 'まだゲームが始まっていません' };
   const all = readAll();
+  const old = all.auto; const kept = all.prev;
+  // 別のゲーム（または前の所からのやり直し）で上書きする時は、今までの続きを「ひとつ前の続き」に残す。1日目だけのゲームでは、残してある続きを押し出さない
+  if (slot === 'auto' && old && !old.info?.over && old.ops.length && (old.dataStr !== J.dataStr || old.opts?.seed !== J.opts?.seed || old.ops.length > J.ops.length)
+    && (!kept || old.info?.day > 1)) all.prev = old;
   all[slot] = { v: SAVE_VERSION, dataStr: J.dataStr, opts: J.opts, ops: J.ops, ui: clone(ui), info: summary(state) };
-  if (!writeAll(all)) return { ok: false, reason: 'ブラウザの保存領域がいっぱいか、保存が許可されていません' };
+  if (!writeAll(all) && !(all.prev !== kept && (kept ? (all.prev = kept) : delete all.prev) && writeAll(all))) return { ok: false, reason: 'ブラウザの保存領域がいっぱいか、保存が許可されていません' };
   return { ok: true };
 }
 

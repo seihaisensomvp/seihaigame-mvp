@@ -12,7 +12,10 @@
 // =============================================================
 import { VOW as V, WAY as W, DECISION } from '../data/rules.js';
 import { VOW_TYPES, VOW_STAGES, VOW_TEXT as TX, VOW_LINES } from '../data/vow.js';
+import { actIdx, actTurns } from './act.js'; // 物語の背骨（S1）：誓いの時期を幕で
+import { ACT_RULES } from '../data/act.js';
 import { WAY_ACTS } from '../data/way.js';
+import { NO_WISH } from '../data/wishGroups.js';
 import { GENERIC_DIALOGUE } from '../data/templates.js';
 import { registerChoice, queueDecision, CHOICE_HOOKS } from './choices.js';
 import { bondTier, wishCompat } from './bond.js';
@@ -54,7 +57,9 @@ function rivalTarget(state, me) {
   return best;
 }
 const foeOf = (state, v) => (v?.target?.kind === 'foe' ? state.factions.find((x) => x.id === v.target.id) : null);
-const vars = (state, me) => { const v = me.vow; return { Am: me.master.name, K: v?.target?.name || '', R: v?.target?.rel || '', '1st': me.servant.tone.firstPerson }; };
+const hasWish = (me) => !!me.master.wish && !NO_WISH.test(me.master.wish); // 願いの誓い：願いの無い主人公には出さない
+const mwOf = (me) => (hasWish(me) ? `「${me.master.wish}」` : '自分の願い');
+const vars = (state, me) => { const v = me.vow; return { Am: me.master.name, K: v?.target?.name || '', R: v?.target?.rel || '', '1st': me.servant.tone.firstPerson, mw: mwOf(me) }; };
 
 // ---------- 段階の進み方 ----------
 function note(me, what) { (me.vow.log ||= []).push(what); if (me.vow.log.length > 8) me.vow.log.shift(); }
@@ -85,13 +90,14 @@ export function vowPhase(state, api) {
     const t = foeOf(state, v);
     if (t && !t.alive) {
       v.settled = true;
-      if (t.killedBy === me.id) { v.avenged = true; v.stage = Math.max(v.stage, 3); note(me, '宿敵を討った'); api.log(state, 'narr', fill(TX.rivalAvenged, vars(state, me)), '宿敵の誓い：討った', { factions: [me.id], important: true }); }
+      if (t.killedBy === me.id) { v.avenged = true; v.stage = Math.max(v.stage, 3); note(me, '宿敵を討った'); api.log(state, v.recalled ? 'system' : 'narr', fill(TX.rivalAvenged, vars(state, me)), '宿敵の誓い：討った', { factions: [me.id], important: true }); } // 最高潮の回収で語った時は、詳しいログだけ
       else { v.broken = true; note(me, '先を越された'); api.log(state, 'narr', fill(TX.rivalMissed, vars(state, me)), '宿敵の誓い：果たせなくなった', { factions: [me.id], important: true }); }
     }
   }
   if (!me.masterAlive || me.retired) return;
   // 誓いの場面
-  if (!state.vowAsked && state.turn >= V.oathDay) { state.vowAsked = true; queueDecision(state, { kind: 'vowOath' }); return; }
+  const oathReady = actIdx(state) >= 0 ? (actIdx(state) > 0 || actTurns(state) >= ACT_RULES.vowAfterTurns || state.turn >= V.oathDay) : state.turn >= V.oathDay; // 幕がある時は第一幕の終わりに
+  if (!state.vowAsked && oathReady) { state.vowAsked = true; queueDecision(state, { kind: 'vowOath' }); return; }
   if (!live(v)) return;
   // 試練
   if (v.stage === 1 && !v.trialQueued) {
@@ -104,13 +110,13 @@ export function vowPhase(state, api) {
     }
   }
   // 岐路（残りわずか）
-  if (v.stage === 2 && !v.crossQueued && !(v.type === 'rival' && v.settled) && state.factions.filter((f) => f.alive && !f.hidden).length <= V.crossAt) {
+  if (v.stage === 2 && !v.crossQueued && (me.alive || !['servant', 'survive', 'pride'].includes(v.type)) /* 英霊が出てくる岐路は、英霊がいる時だけ（12-22） */ && !(v.type === 'rival' && v.settled) && state.factions.filter((f) => f.alive && !f.hidden).length <= V.crossAt) {
     v.crossQueued = true; queueDecision(state, { kind: 'vowCross' });
   }
 }
 /** 試練の場面の種類（まだ来ないなら null） */
 function trialMode(state, me) {
-  const v = me.vow; const late = state.turn >= V.trialDay;
+  const v = me.vow; const late = state.turn >= V.trialDay || actIdx(state) >= 3; // 試練の幕に入ったら、きっかけが無くても試練の場面
   if (v.type === 'guard') return late ? 'guard' : null; // 縁者が狙われれば、それが試練（afterChoice）
   if (v.type === 'servant') {
     if (!me.alive) return null;
@@ -123,7 +129,8 @@ function trialMode(state, me) {
   }
   if (v.type === 'rival') { const t = foeOf(state, v); return late && t?.alive && !t.hidden ? 'rivalChase' : null; } // 宿敵と出会えば、それが試練（afterChoice）
   if (v.type === 'truth') return late ? 'truthDig' : null; // 監督役への疑念も試練（afterChoice）
-  if (v.type === 'pride') return state.turn >= V.prideDay ? 'prideBait' : null; // 卑怯な決断・選択は、いつでも揺らぐ
+  if (v.type === 'pride') return state.turn >= V.prideDay || actIdx(state) >= 3 ? 'prideBait' : null; // 卑怯な決断・選択は、いつでも揺らぐ
+  if (v.type === 'wish') return me.alive && (me.sHp / me.sMaxHp < V.trialServantHp || late) ? 'wishDoubt' : null; // 願いの衝突も試練（afterChoice）
   return null;
 }
 
@@ -134,13 +141,14 @@ export function vowCandidates(state, me) {
   const tg = guardTarget(state, me);
   if (tg) out.push({ type: 'guard', score: S.guardHasTarget, target: tg });
   const wc = wishCompat(me.master.wishTags, me.servant.wishTags).kind;
-  out.push({ type: 'servant', score: (wc === 'conflict' ? S.servantConflict : S.servantCompat) + (bondTier(me.bond) === '協調' || V.trialBondTier.includes(bondTier(me.bond)) ? S.servantBond : 0) });
+  if (me.alive) out.push({ type: 'servant', score: (wc === 'conflict' ? S.servantConflict : S.servantCompat) + (bondTier(me.bond) === '協調' || V.trialBondTier.includes(bondTier(me.bond)) ? S.servantBond : 0) });
   out.push({ type: 'survive', score: 0 });
   const rv = rivalTarget(state, me);
   if (rv) out.push({ type: 'rival', score: S.rivalHasTarget, target: rv });
   const hint = (state.grail?.insight?.[me.id] || 0) > 0 || (state.overseer?.suspicion?.[me.id] || 0) > 0;
   out.push({ type: 'truth', score: hint ? S.truthHint : 0 });
   out.push({ type: 'pride', score: 0 });
+  if (hasWish(me)) out.push({ type: 'wish', score: S.wishHas ?? 1 });
   for (const c of out) { c.fit = (V.fit[c.type]?.[way] || 0) > 0; if (c.fit) c.score += S.fit; }
   return out.sort((a, b) => b.score - a.score || V.order.indexOf(a.type) - V.order.indexOf(b.type));
 }
@@ -148,7 +156,7 @@ registerChoice('vowOath', {
   build: (state, d, me) => {
     if (!me?.masterAlive || me.vow) return null;
     const cands = vowCandidates(state, me).slice(0, V.show);
-    const options = cands.map((c) => { const vv = { Am: me.master.name, K: c.target?.name || '', R: c.target?.rel || '' }; return { key: c.type, label: fill(TX.oathOpt[c.type].label, vv), desc: fill(TX.oathOpt[c.type].desc, vv) + (c.fit ? TX.fitNote : '') }; });
+    const options = cands.map((c) => { const vv = { Am: me.master.name, K: c.target?.name || '', R: c.target?.rel || '', mw: mwOf(me) }; return { key: c.type, label: fill(TX.oathOpt[c.type].label, vv), desc: fill(TX.oathOpt[c.type].desc, vv) + (c.fit ? TX.fitNote : '') }; });
     options.push({ key: 'none', label: TX.oathOpt.none.label, desc: TX.oathOpt.none.desc });
     return { title: TX.oathTitle, text: fill(TX.oath, { Am: me.master.name }), options };
   },
@@ -169,7 +177,7 @@ registerChoice('vowOath', {
 });
 
 // ---------- 試練 ----------
-const TRIAL_KEY = { guard: 'guard', servantHurt: 'servantHurt', servantTalk: 'servantTalk', surviveHurt: 'surviveHurt', surviveFear: 'surviveFear', rivalChase: 'rivalChase', truthDig: 'truthDig', prideBait: 'prideBait' };
+const TRIAL_KEY = { guard: 'guard', servantHurt: 'servantHurt', servantTalk: 'servantTalk', surviveHurt: 'surviveHurt', surviveFear: 'surviveFear', rivalChase: 'rivalChase', truthDig: 'truthDig', prideBait: 'prideBait', wishDoubt: 'wishDoubt' };
 const fOf = (state, id) => state.factions.find((x) => x.id === id);
 registerChoice('vowTrial', {
   build: (state, d, me) => {
@@ -182,14 +190,15 @@ registerChoice('vowTrial', {
     const T = TX.trial[TRIAL_KEY[d.mode]];
     const vv = { ...vars(state, me), pct: pct(d.mode === 'servantHurt' ? V.restServant : d.mode === 'prideBait' ? V.prideStrike : V.restMaster), mul: W.press.mul,
       loc: rt ? state.map.byId[rt.location]?.name : '', T: bt ? `${bt.master.name}` : '' };
-    return { title: `${TX.trialTitle}――${VOW_TYPES[v.type].name}`, text: fill(T.text, vv),
+    const tx = d.mode === 'wishDoubt' && me.sHp / me.sMaxHp >= V.trialServantHp ? T.textLate : T.text;
+    return { title: `${TX.trialTitle}――${VOW_TYPES[v.type].name}`, text: fill(tx, vv),
       options: Object.entries(T.opts).map(([key, o]) => ({ key, label: fill(o.label, vv), desc: fill(o.desc, vv) })) };
   },
   resolve: (state, d, key, api) => {
     const me = meOf(state); const T = TX.trial[TRIAL_KEY[d.mode]]; const fx = { factions: [me.id] };
     const rt = foeOf(state, me.vow); const bt = d.target && fOf(state, d.target);
     const vv = { ...vars(state, me), loc: rt ? state.map.byId[rt.location]?.name : '', T: bt ? bt.master.name : '' };
-    const ok = ['stay', 'rest', 'listen', 'retreat', 'plan', 'chase', 'dig', 'spare'].includes(key);
+    const ok = ['stay', 'rest', 'listen', 'retreat', 'plan', 'chase', 'dig', 'spare'].includes(key) || (d.mode === 'wishDoubt' && key === 'keep');
     let det = '';
     if (key === 'rest') { const h = Math.round(me.sMaxHp * V.restServant); me.sHp = Math.min(me.sMaxHp, me.sHp + h); det = `霊基+${h}`; }
     if (key === 'retreat') { const h = Math.round(me.mMaxHp * V.restMaster); me.mHp = Math.min(me.mMaxHp, me.mHp + h); det = `生命+${h}`; }
@@ -206,7 +215,7 @@ registerChoice('vowTrial', {
 
 // ---------- 岐路 ----------
 const crossKey = (v) => (v.type === 'guard' ? (v.target?.kind === 'kin' ? 'guardKin' : 'guardComp') : v.type);
-const CROSS_OK = ['protect', 'give', 'stayBack', 'duel', 'see', 'declare'];
+const CROSS_OK = ['protect', 'give', 'stayBack', 'duel', 'see', 'declare', 'still'];
 registerChoice('vowCross', {
   build: (state, d, me) => {
     const v = me?.vow; if (!me?.masterAlive || !live(v) || v.stage !== 2) return null;
@@ -261,6 +270,11 @@ CHOICE_HOOKS.afterChoice = (state, d, key, label, api) => {
     api.log(state, 'narr', fill(ok ? TX.trial.servantWish.pass : TX.trial.servantWish.fail, vars(state, me)), '', { factions: [me.id] });
     v.trialQueued = true; pass(state, me, ok, api, '試練（願いの衝突）');
   }
+  if (v.type === 'wish' && d.kind === 'wishConflict' && k !== 'hold') {
+    const ok = k !== 'yield'; // 英霊の願いに譲った時だけ揺らぐ
+    api.log(state, 'narr', fill(ok ? TX.trial.wishClash.pass : TX.trial.wishClash.fail, vars(state, me)), '', { factions: [me.id] });
+    v.trialQueued = true; pass(state, me, ok, api, '試練（願いの衝突）');
+  }
 };
 
 // ---------- 誇り：卑怯な行動で揺らぐ ----------
@@ -295,6 +309,7 @@ export function vowFulfilled(state, me) {
   if (v.type === 'rival') return !!v.avenged;
   if (v.type === 'truth') return !!(me.masterAlive && state.grail?.known?.[me.id]);
   if (v.type === 'pride') return v.stage >= 2;
+  if (v.type === 'wish') return v.stage >= 2 && (state.winner !== me.id || (state.grailResult === 'wish' && (!me.promisedWish || !!state.wishBoth))); // 勝った時は、聖杯を自分の願いに使えば
   return false;
 }
 /** マスターの結末の後（drama.js masterEnding から） */
@@ -317,6 +332,20 @@ export function vowEnding(state, me, api) {
     if (line) api.log(state, 'speech', `{{S:${me.id}}}：${line}`, '台詞ソース: 汎用(誓いの成就)', fx);
     else api.say(state, me, '誓い・成就', {}, {});
   }
+}
+
+// ---------- 最高潮の回収（climax.js から） ----------
+/** この勝ち方に関わる誓い。{ type, K } か null。opt：{ foe, hard, ambushed }（ambushed＝こちらが奇襲した） */
+export function vowRecall(state, me, opt = {}) {
+  const v = me?.vow; if (!live(v) || !me.masterAlive) return null;
+  const K = v.target?.name || '';
+  if (v.type === 'rival') return v.target?.kind === 'foe' && v.target.id === opt.foe?.id ? { type: 'rival', K } : null;
+  if (v.type === 'guard') return targetSafe(state, me, v.target) ? { type: 'guard', K } : null;
+  if (v.type === 'servant') return { type: 'servant', K };
+  if (v.type === 'survive') return opt.hard ? { type: 'survive', K } : null;
+  if (v.type === 'truth') return !state.grail?.known?.[me.id] ? { type: 'truth', K } : null;
+  if (v.type === 'pride') return !v.shaken && !opt.ambushed ? { type: 'pride', K } : null;
+  return null;
 }
 
 // ---------- 表示 ----------

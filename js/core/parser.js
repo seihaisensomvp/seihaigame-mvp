@@ -356,8 +356,10 @@ export function normalizeServant(raw, i = 0, warnings = []) {
     noModern: /着ない|不可|いいえ|no/i.test(String(first(raw, ['現代の服', 'noModern']) || '')),
     npSpeech: String(first(raw, ['宝具口上', 'npSpeech']) || '').split(/[|｜]/).map((x) => x.trim()).filter(Boolean), // 宝具を解き放つ前の独白・口上（主人公の英霊の、その日の最初の宝具で。DESIGN.md 131節）
     dreamScenes: String(first(raw, ['夢', 'dreams']) || '').split(/[|｜]/).map((x) => x.trim()).filter(Boolean), // マスターが夢で見る英霊の記憶（順に） // 現代の服に着替えない（変装もしない） // 狂化の偽装：本当の口調（偽装.一人称／二人称／語尾／口調／台詞）
+    skillParts: collectDotted(raw, ['スキル内訳']), // スキル内訳.鬼種の魔: 天性の魔=A, 怪力=C …（複合スキルの内包スキルを個別に。DESIGN 150節）
     npEffect: collectDotted(raw, ['宝具効果']), // 宝具効果.継続ダメージ: 5% // 召喚進言.森: 台詞 ＝ 召喚場所がその地形なら、陣地を構えるよう進言
     ruling: collectDotted(raw, ['裁定']), // 裁定.流儀: 厳格／温情／興行 ＝ ルーラーの裁定の癖（ruler.js）
+    scenes: collectDotted(raw, ['場面']), // 場面.構え／勝った後／退いた後／夜／宝具の前：英霊ごとの固有シーン（svUnique.js・作者 OK 12-16）
     stage: collectDotted(raw, ['演出']), // 演出.<場面>: 地の文（ペルディッカスの装甲が砕ける・在りし日の栄光 など。signature.js）
     npField: collectDotted(raw, ['宝具の場', 'npField']), // 場を作る宝具（名前・日数・追加タグ・除くタグ・誓約） // 英霊固有の仕組み（英雄議事録・カメオ物販など）
     live: collectDotted(raw, ['ライブ']), // ライブ.ミニ／ライブ.劇場／ライブ.台詞.*（live.js）
@@ -559,6 +561,12 @@ export function normalizeMaster(raw, i = 0, warnings = []) {
     circuits, prof, profRanks,
     terrainTags: splitList(raw.terrainTags ?? all(raw, ['得意地形'])),
     personality: first(raw, ['personality', '性格']) || '標準',
+    speech: first(raw, ['話し方']) || null, // 話し方の型（作者 OK 12-17。無ければキャラシートから：masterSheet.speechOf）
+    speechTrue: first(raw, ['素の話し方']) || null, // 話し方の二面性（絆が深まると、こちらに変わる）
+    core: first(raw, ['本性']) || null, // 本性（無ければキャラシートから：masterSheet.coreOf）
+    core2: first(raw, ['本性の二段目']) || null, // 本性の二段目（一部の主人公だけ）
+    body: first(raw, ['体の状態']) || null, // なし／傷／病／欠け
+    trueWish: first(raw, ['本当の願い']) || null, // 隠れた願い（無ければ、求めるものの2つ目）
     seals: Number(first(raw, ['seals', '令呪']) ?? 3) || 3,
     homeId: first(raw, ['homeId', '拠点']) || null,
     alignment: first(raw, ['alignment', '属性']) || '中立・中庸',
@@ -681,7 +689,7 @@ function normalizeLeyline(s) {
 //   「上書き.<項目>: …」…… その項目を差し替える（台詞もこれで置き換えられる）
 //   そのほかの項目 …… 上書き
 //   「差分の出どころ: ユーザー追加」…… 誰が足したか（図鑑のデータ提供とは別に記録）
-const PATCH_APPEND = /^(dialogue|台詞|掛け合い|日常|daily|追憶|仕草|gestures|召喚台詞|summonLines|デート台詞|dateLines|契約応答|log|ログ|転機後)\.|^交代人格\.(日常|追憶|台詞|名乗り)(\.|$)|^(願いの台詞|wishLine)$/;
+const PATCH_APPEND = /^(dialogue|台詞|掛け合い|場面|日常|daily|追憶|仕草|gestures|召喚台詞|summonLines|デート台詞|dateLines|契約応答|log|ログ|転機後)\.|^交代人格\.(日常|追憶|台詞|名乗り)(\.|$)|^(願いの台詞|wishLine)$/;
 const PATCH_JOIN = new Set(['夢', 'dreams', '宝具口上', 'npSpeech']); // 「|」区切りの1行で書く欄は、つないで足す
 const PATCH_LOCKED = /^(資料|lore)(\.|$)|^(ID|id|_type|_line)$/;
 const PATCH_META = ['差分の出どころ', 'patchSource'];

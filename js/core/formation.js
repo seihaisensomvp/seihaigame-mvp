@@ -80,7 +80,7 @@ export function masterFrontAction(state, area, f, def, used, isAmbush, api) {
   const mul = r2((1 + sp * FM.powPerSupport) * (used[f.id].frontNP ? FM.npBoost : 1) * fortMul(f) * PHASE[state.phase].combatMul * dm * (used[f.id].boost || 1));
   const pow = r2(frontPower(f.master) + EQ.gearFx(f, 'atk')); // 装備の武器
   const v = r2(rng.range(...COMBAT.dmgVariance));
-  const dmg = Math.max(1, Math.round(pow * gap.value * mul * v - def.sc.combat.def * FM.defMul));
+  const dmg = Math.max(1, Math.round((pow * gap.value * mul * v - def.sc.combat.def * FM.defMul) * SIG.bindMasterDealt(state, f))); // 呪縛：縛られたマスター（156節）
   const curse = payCurse(f); // 呪術：使うたびに身体を削る
   def.sHp = Math.max(0, def.sHp - dmg);
   api.emit(state, FM.talk.hit, {}, vars, 'narr',
@@ -113,7 +113,7 @@ export function redirectToFront(state, area, def, atk, lost, api) {
   if (rng.chance(by)) { api.emit(state, FM.talk.bypass, {}, vars, 'narr', `回り込み（${r2(by)}）：後衛の英霊が${lost}ダメージ`, { factions: [def.id, atk.id] }); return; }
   def.sHp += lost; // 英霊は無傷、代わりにマスターが受ける
   const g = Math.max(FM.guardMin, FM.guardBase - supportOf(def.servant) * FM.guardPerSupport);
-  const md = Math.max(1, Math.round(lost * g * EQ.gearFx(def, 'guard') * SIG.humanSlayer(atk) * (1 - ART.techMystery(def.master).def))); // 防具・生身の人間への特攻・達人の防戦
+  const md = Math.max(1, Math.round(lost * g * EQ.gearFx(def, 'guard') * SIG.humanSlayer(atk) * (1 - ART.techMystery(def.master).def) * SIG.bindMasterTaken(state, def))); // 防具・生身の人間への特攻・達人の防戦
   def.mHp = Math.max(0, def.mHp - md);
   api.emit(state, FM.talk.guard, {}, vars, 'narr', `前衛のマスターが受けた：${lost}×${r2(g)} = ${md} ／ ${def.master.name} 生命${def.mHp}/${def.mMaxHp}`, { factions: [def.id, atk.id] });
   if (def.mHp <= 0) {
